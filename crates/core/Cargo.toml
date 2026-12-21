@@ -1,0 +1,14 @@
+[package]
+name = "swiftscreen-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+windows = { workspace = true }
+windows-numerics = { workspace = true }
+spake2 = "0.4"
+hkdf = "0.12"
+sha2 = "0.10"
+aes-gcm = "0.10"
+getrandom = "0.2"

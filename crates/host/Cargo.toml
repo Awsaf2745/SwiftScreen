@@ -1,0 +1,9 @@
+[package]
+name = "swiftscreen-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+swiftscreen-core = { workspace = true }
+windows = { workspace = true }
