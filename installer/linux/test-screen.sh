@@ -44,6 +44,7 @@ xrandr > before.txt
 size() { xrandr | sed -n 's/.*current \([0-9]*\) x \([0-9]*\).*/\1x\2/p'; }
 was=$(size); left=${was%x*}
 ways="port area"; grep -q '^DUMMY1' before.txt || { echo "      this driver has no spare output, so only trying a larger desktop"; ways=area; }
+if [ "$ways" = area ] && xrandr | grep -q "current \(.*\), maximum \1$"; then echo "      and it can't have a larger desktop either: nothing to test here"; exit 0; fi
 port=47900
 for way in $ways; do
     port=$((port + 10))

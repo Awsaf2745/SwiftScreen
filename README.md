@@ -1,14 +1,15 @@
 # SwiftScreen
 
-Use another Windows PC as a second screen over your network, at that PC's own
-refresh rate (60, 120, 144 Hz…) instead of 30 fps.
+Use another PC as a second screen over your network, at that PC's own refresh rate
+(60, 120, 144 Hz…) instead of 30 fps. Host and client each run on Windows and Linux, in
+any combination.
 
 - **SwiftScreen Host** runs on the PC whose desktop you want to extend.
 - **SwiftScreen Client** runs on the laptop or PC that becomes the extra screen.
 
-Each has its own small installer, and needs no administrator rights.
+Each has its own small installer. On Windows they need no administrator rights.
 
-## Set up
+## Set up on Windows
 
 1. **Host PC, once:** install Parsec's free
    [Virtual Display Driver](https://support.parsec.app/hc/en-us/sections/32361161093780-Virtual-Display-Driver-VDD).
@@ -26,17 +27,44 @@ match it uses an even multiple (240 Hz thinned to 120 stays perfectly smooth). I
 no good match at all, the host shows a button that adds the mode, which needs admin rights
 once per mode.
 
-### After the first time
+## Set up on Linux
 
-- Both apps start with Windows and wait in the notification area. Closing the window keeps
+For Ubuntu 22.04, Linux Mint 21, Debian 12 and anything newer, on desktops that run on X11
+(Cinnamon, XFCE, MATE…). In a terminal, in the folder with the files:
+
+```
+sudo apt install ./swiftscreen-host_*_amd64.deb     # on the PC whose desktop you extend
+sudo apt install ./swiftscreen-client_*_amd64.deb   # on the PC that becomes the screen
+```
+
+Then open it from the menu. If you use the `ufw` firewall:
+
+- on the host, run `sudo ufw allow "SwiftScreen Host"`;
+- on the client, hosts may not show up in the list. Type the host's address instead.
+
+**The second screen on a Linux host.** Desktops accept a monitor only on a port that something
+is plugged into. So the host marks an unused HDMI, DisplayPort, DVI or VGA port as connected
+while a client is there. A helper that does only this runs as root through polkit, without a
+password, for whoever sits at the PC. It undoes the change even if the host is killed. If no
+port can be used, the host makes the desktop itself larger, except on Cinnamon and GNOME, which
+don't allow that. If neither works (NVIDIA's own driver ignores marked ports), use an HDMI dummy
+plug and share that monitor. `--second-screen port` or `area` allows only one of the two ways.
+
+**Wayland.** The host needs an X11 session, which you can pick at the login screen. The
+client also works on Wayland, through XWayland.
+
+## After the first time
+
+- Both apps start when you sign in and wait in the notification area. Closing the window keeps
   them running; right-click the icon and choose Quit to stop them.
+  On a Linux desktop without such an area, open the app again to get its window back.
 - When a paired host appears on the network and the client's screen is on, the client connects
   by itself. If you disconnect on purpose, it waits until the host has been away or you select it.
 - While connected, the client's screen stays on. If you close the lid or put it to sleep, the
   second screen goes away and comes back on waking.
-- Starting with Windows and connecting automatically can each be turned off in Settings.
+- Starting at sign-in and connecting automatically can each be turned off in Settings.
 
-### Keys on the client
+## Keys on the client
 
 | Keys | Action |
 | --- | --- |
@@ -66,19 +94,24 @@ virtual monitor                                   UDP -> reorder, request resend
   -> encrypted UDP  ----------------------------->
 ```
 
-Pictures never leave the GPU uncompressed. The cursor travels separately, so moving it
+On Linux, the host copies the changed part of the screen through the X server and encodes with
+NVENC, VA-API (Intel, AMD) or, without either, the CPU. The client decodes with the same choices
+and draws with OpenGL.
+
+On Windows, pictures never leave the GPU uncompressed. The cursor travels separately, so moving it
 doesn't need a video frame. Lost packets are resent individually; a new keyframe is
 only a last resort, and bitrate backs off when loss persists.
 
 Pairing uses SPAKE2, so the PIN is never sent and can't be guessed offline. All traffic
-after that is AES-256-GCM. Settings and pairing secrets live in `%APPDATA%\SwiftScreen`.
+after that is AES-256-GCM. Settings and pairing secrets live in `%APPDATA%\SwiftScreen` or `~/.config/SwiftScreen`.
 
 ## Limits
 
-- Windows 10/11 on both ends, and a GPU with a hardware H.264 encoder on the host.
+- Windows 10/11 or a Linux desktop as above. A Windows host needs a GPU with a hardware H.264
+  encoder; on Linux that is only recommended.
 - One client at a time. No audio.
 - Colour is 4:2:0 video, so thin coloured text looks slightly softer than on a real cable.
-- The host can't control admin windows for you unless it runs as admin itself.
+- A Windows host can't control admin windows for you unless it runs as admin itself.
 
 ## Build
 
@@ -97,7 +130,17 @@ powershell -ExecutionPolicy Bypass -File installer\build-installers.ps1
 Add `-Thumbprint <certificate>` to sign the apps and installers with a code signing
 certificate. Unsigned downloads get a SmartScreen warning.
 
+The `.deb` files are built and tested on GitHub (`.github/workflows/linux.yml`). By hand, on
+Ubuntu 22.04 with the packages listed there:
+
+```
+sh installer/linux/build-ffmpeg.sh ~/swiftscreen-ffmpeg
+PKG_CONFIG_PATH=~/swiftscreen-ffmpeg/lib/pkgconfig cargo build --release --workspace --bins
+sh installer/linux/build-deb.sh ~/swiftscreen-ffmpeg
+```
+
 For measuring: `cargo run --example motion -- 20 1960` draws a window that changes on every
 refresh for 20 seconds, at desktop x position 1960 (the second screen). Both apps accept `--log <file>`; the client also takes `--connect <address>`,
 `--pin`, `--window`, `--stats`, `--fast`, `--hz <n>` and `--drop <percent>` (simulated
 packet loss). The host takes `--headless`, `--source main`, `--port` and `--bind`.
+On Linux, `--encoder nvenc|vaapi|cpu` and the client's `--cpu` get around a faulty graphics driver.

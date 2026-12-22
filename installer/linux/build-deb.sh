@@ -81,7 +81,7 @@ EOF
     # An app that is running keeps its old files, so ask it to make way.
     cat > "$d/DEBIAN/prerm" <<EOF
 #!/bin/sh
-pkill -TERM -x -f "/usr/(lib/$id|bin)/$id( .*)?" 2>/dev/null || true
+pkill -TERM -x -f "(/usr/(lib/$id|bin)/)?$id( .*)?" 2>/dev/null || true
 exit 0
 EOF
     chmod 755 "$d/DEBIAN/prerm"
