@@ -413,7 +413,15 @@ fn main() {
         let o = Options { title: NAME, width: 420, height: 600, hidden, notice: notice.take() };
         let out = ui::run(o, &mut app);
         app.shared.open.store(false, Relaxed);
-        let (Ok(out), Some(c)) = (out, app.result.take()) else { break };
+        let out = match out {
+            Ok(o) => o,
+            Err(e) => {
+                log!("window: {e}");
+                eprintln!("SwiftScreen Client couldn't open its window: {e}");
+                break;
+            }
+        };
+        let Some(c) = app.result.take() else { break };
         if out.exit == Exit::Quit {
             break;
         }
