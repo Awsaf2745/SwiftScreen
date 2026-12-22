@@ -1,10 +1,24 @@
 //! Logging, command-line flags, and what each system provides differently.
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 pub use crate::os::sys::*;
+
+/// Answers from the address that the other side has called. If this PC has two
+/// ways into the network, the system might pick the other one, and a firewall
+/// over there would drop what comes from where it hasn't called.
+pub fn send_from(s: &UdpSocket, from: Option<IpAddr>, data: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+    if let (Some(IpAddr::V4(from)), SocketAddr::V4(to)) = (from, to) {
+        match send_as(s, from, data, to) {
+            Err(e) if !queue_full(&e) => {} // the address may be gone
+            r => return r,
+        }
+    }
+    s.send_to(data, to)
+}
 
 struct Log {
     path: PathBuf,
@@ -108,7 +122,36 @@ pub fn flag(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::civil;
+    use super::*;
+
+    #[test]
+    fn answers_from_the_address_that_was_called() {
+        let (here, there) = (UdpSocket::bind("0.0.0.0:0").unwrap(), UdpSocket::bind("127.0.0.1:0").unwrap());
+        let usual: IpAddr = [127, 0, 0, 1].into();
+        // Another address of this PC that can reach the usual one, if there is any.
+        let other = match () {
+            _ if cfg!(target_os = "linux") => [127, 0, 0, 2].into(),
+            _ if cfg!(target_os = "macos") => local_addresses().first().map_or(usual, |a| (*a).into()),
+            _ => usual,
+        };
+        there.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let SocketAddr::V4(to) = there.local_addr().unwrap() else { panic!() };
+        assert!(send_as(&here, [127, 0, 0, 1].into(), b"hello", to).is_ok());
+        _ = there.recv_from(&mut [0; 9]);
+        let mut cases = vec![(Some(other), other), (None, usual)];
+        // An address that isn't ours. macOS wouldn't mind.
+        if !cfg!(target_os = "macos") {
+            assert!(send_as(&here, [203, 0, 113, 7].into(), b"hello", to).is_err());
+            cases.push((Some([203, 0, 113, 7].into()), usual));
+        }
+        for (from, want) in cases {
+            assert_eq!(send_from(&here, from, b"hello", there.local_addr().unwrap()).unwrap(), 5);
+            let mut b = [0; 9];
+            let (n, sender) = there.recv_from(&mut b).unwrap();
+            assert_eq!((&b[..n], sender.ip(), sender.port()), (&b"hello"[..], want, here.local_addr().unwrap().port()));
+        }
+    }
+
     #[test]
     fn dates() {
         assert_eq!(civil(0), (1970, 1, 1));

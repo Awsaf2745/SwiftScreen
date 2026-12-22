@@ -13,8 +13,7 @@ fn main() {
     let helper = std::env::args().nth(1).expect("the helper's path");
     for want in [None, Some((1024, 768, 60)), Some((1920, 1080, 60)), Some((1920, 1080, 120))] {
         let extra = want.map(|(w, h, hz)| ExtraScreen::new(w, h, hz).unwrap());
-        let all = native::screens();
-        let s = all.iter().find(|s| extra.as_ref().map_or(s.primary, |e| e.id == s.id)).unwrap();
+        let s = native::screens().into_iter().find(|s| extra.as_ref().map_or(s.primary, |e| e.id == s.id)).expect("the display is there");
         println!("-- {} {:?} at {} Hz", if extra.is_some() { "extra display" } else { "the display" }, s.pixels, s.hz);
         let number = if extra.is_some() { "2" } else { "1" };
         let motion = Command::new(&helper).args(["motion", "7", number]).stdout(Stdio::piped()).spawn().unwrap();

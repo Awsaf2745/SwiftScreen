@@ -1,5 +1,5 @@
 //! Clock, sleeping, thread priority and other small things from Windows.
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::os::windows::io::AsRawSocket;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -159,6 +159,37 @@ pub fn tune_udp(s: &UdpSocket) {
 /// Whether sending failed only because the adapter has too much waiting already.
 pub fn queue_full(e: &std::io::Error) -> bool {
     e.raw_os_error() == Some(WSAENOBUFS.0)
+}
+
+/// Sends from that address of this PC.
+pub(crate) fn send_as(s: &UdpSocket, from: Ipv4Addr, data: &[u8], to: SocketAddrV4) -> std::io::Result<usize> {
+    use windows::core::PSTR;
+    use windows::Win32::Networking::WinSock::{WSASendMsg, AF_INET, IN_PKTINFO, IPPROTO_IP, IP_PKTINFO, SOCKADDR_IN, WSABUF, WSAMSG};
+    /// A WSACMSGHDR with what belongs to it.
+    #[repr(C)]
+    struct Extra {
+        len: usize,
+        level: i32,
+        kind: i32,
+        info: IN_PKTINFO,
+    }
+    let info = IN_PKTINFO { ipi_addr: from.into(), ipi_ifindex: 0 };
+    let mut extra = Extra { len: size_of::<Extra>(), level: IPPROTO_IP.0, kind: IP_PKTINFO, info };
+    let mut name = SOCKADDR_IN { sin_family: AF_INET, sin_port: to.port().to_be(), sin_addr: (*to.ip()).into(), ..Default::default() };
+    let mut part = WSABUF { len: data.len() as u32, buf: PSTR(data.as_ptr() as *mut _) };
+    let m = WSAMSG {
+        name: &mut name as *mut _ as *mut _,
+        namelen: size_of::<SOCKADDR_IN>() as i32,
+        lpBuffers: &mut part,
+        dwBufferCount: 1,
+        Control: WSABUF { len: size_of::<Extra>() as u32, buf: PSTR(&mut extra as *mut _ as *mut _) },
+        dwFlags: 0,
+    };
+    let mut sent = 0;
+    match unsafe { WSASendMsg(SOCKET(s.as_raw_socket() as usize), &m, 0, Some(&mut sent), None, None) } {
+        0 => Ok(sent as usize),
+        _ => Err(std::io::Error::last_os_error()),
+    }
 }
 
 /// Being bound to an adapter's address is enough here to send through it.

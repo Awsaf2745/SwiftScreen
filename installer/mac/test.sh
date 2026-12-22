@@ -22,7 +22,7 @@ until_true "grep -q 'shown [1-9]' client.log 2>/dev/null" 80
 screens | tee during.txt
 check "a second display appears" "[ \$(grep -c '' during.txt) = \$((\$(grep -c '' before.txt) + 1)) ] && grep -q 'vendor 21331' during.txt"
 check "and changes nothing about the first" "[ \"\$(grep -v 'vendor 21331' during.txt)\" = \"\$(cat before.txt)\" ]"
-"$helper" motion 40 2 >motion.txt & pids+=($!)
+"$helper" motion 60 2 >motion.txt & m=$!; pids+=("$m")
 sleep 8
 screencapture -x -D1 main.png; screencapture -x -D2 second.png
 echo "      median $(median client.log) fps of $(tail -1 motion.txt); $(grep -o 'encoding with.*' host.log | tail -1); $(grep -o 'decoding .*' client.log | tail -1); $(grep -o 'drawing with.*' client.log)"
@@ -62,7 +62,8 @@ if arch -x86_64 /usr/bin/true 2>/dev/null; then
 fi
 check "pairing secrets are private" "[ \$(stat -f %Lp c/client.ini) = 600 ]"
 
-# The app windows, drawn and closed.
+# The app windows, drawn and closed. The moving one would hide them.
+kill $m
 "$host" --config-dir "$out/h2" --log host3.log & h=$!; pids+=("$h"); sleep 1.5
 screencapture -x -D1 host-window.png
 "$client" --config-dir "$out/c3" --log client3.log & c=$!; pids+=("$c"); sleep 1.5

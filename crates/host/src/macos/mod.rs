@@ -151,17 +151,29 @@ mod tests {
         assert_eq!(fit((1367, 769), LARGEST), (1366, 768));
     }
 
-    /// Adds a display for a moment.
+    /// Adds a few displays, each right after the last one is gone.
     #[test]
     #[ignore]
-    fn adds_a_screen() {
-        let before = native::screens().len();
-        let v = VirtualDisplay::create(1920, 1080, 60).unwrap();
-        let s = native::screens().into_iter().find(|s| s.id.to_string() == v.device).unwrap();
-        assert!(s.ours && !s.primary && s.pixels == (1920, 1080), "{:?}", s.pixels);
-        assert_eq!(native::screens().len(), before + 1);
-        drop(v);
-        std::thread::sleep(Duration::from_secs(2));
-        assert_eq!(native::screens().len(), before);
+    fn adds_screens() {
+        let all = || native::screens().iter().map(|s| (s.id, s.pixels, s.hz as u32, s.ours)).collect::<Vec<_>>();
+        let before = all();
+        for (w, h, hz) in [(1920, 1080, 60), (1280, 800, 60), (3840, 2160, 60), (1920, 1080, 120), (1366, 768, 144)] {
+            let start = Instant::now();
+            let v = VirtualDisplay::create(w, h, hz).unwrap();
+            let there = start.elapsed();
+            let now = all();
+            println!("{w}x{h}@{hz}: {now:?} after {there:?}");
+            let (ours, others): (Vec<_>, Vec<_>) = now.into_iter().partition(|s| s.3);
+            assert_eq!(others, before);
+            let got = ours[0].2; // some rates may be refused
+            assert!(got == hz || got == 60);
+            assert_eq!(ours, [(v.device.parse().unwrap(), (w, h), got, true)]);
+            let s = native::screens().into_iter().find(|s| s.ours).unwrap();
+            assert_eq!((s.at.2, s.at.3), if w > 2880 { (w as f64 / 2.0, h as f64 / 2.0) } else { (w as f64, h as f64) });
+            let start = Instant::now();
+            drop(v);
+            println!("gone after {:?}", start.elapsed());
+            assert_eq!(all(), before);
+        }
     }
 }

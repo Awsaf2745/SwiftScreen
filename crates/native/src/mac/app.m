@@ -1,5 +1,4 @@
 /* The app itself: its events, its window, its menus and its menu bar icon. */
-#import <QuartzCore/QuartzCore.h>
 #import <pthread.h>
 #import <stdatomic.h>
 #include "mac.h"
@@ -334,15 +333,7 @@ double sm_window_scale(void) {
 void sm_window_paint(ss_paint *p) {
     @autoreleasepool {
         app.panel.image = CFBridgingRelease(sm_paint_image(p));
-        if (getenv("SS_PAINT_OLD")) { // DIAGNOSIS
-            app.panel.needsDisplay = YES;
-            return;
-        }
-        [CATransaction begin];
-        CATransaction.disableActions = YES;
-        app.panel.layer.contents = app.panel.image;
-        [CATransaction commit];
-        [CATransaction flush];
+        app.panel.needsDisplay = YES;
     }
 }
 

@@ -1,6 +1,6 @@
 //! Accepts a client, streams one display to it, and applies its input.
 use crate::os::{self, Injector, VirtualDisplay};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -10,7 +10,7 @@ use swiftscreen_core::crypto::{Opener, Sealer};
 use swiftscreen_core::geom::Rect;
 use swiftscreen_core::link::{self, Accept, Link, LinkError, LinkWriter};
 use swiftscreen_core::ui::Waker;
-use swiftscreen_core::util::{boost_thread, log_all, now_us, queue_full, random, Sleeper};
+use swiftscreen_core::util::{boost_thread, log_all, now_us, queue_full, random, send_from, Sleeper};
 use swiftscreen_core::video::Packetizer;
 use swiftscreen_core::wire::{Control, Datagram};
 use swiftscreen_core::{discovery, log};
@@ -52,6 +52,8 @@ pub struct Session {
     pub sealer: Sealer,
     pub opener: Mutex<Opener>,
     pub peer: Mutex<Option<SocketAddr>>,
+    /// The address of this PC that the client has called.
+    called: Option<IpAddr>,
     pub packets: Mutex<Packetizer>,
     pub cursor: Mutex<Option<(i32, i32, bool)>>,
     pub rect: Mutex<Rect>,
@@ -86,7 +88,7 @@ pub fn target_bitrate(w: u32, h: u32, hz: u32, quality: usize) -> u32 {
 impl Session {
     pub fn send(&self, udp: &UdpSocket, d: &Datagram) {
         if let Some(to) = *self.peer.lock().unwrap() {
-            _ = udp.send_to(&self.sealer.datagram(self.id, &d.encode()), to);
+            _ = send_from(udp, self.called, &self.sealer.datagram(self.id, &d.encode()), to);
         }
     }
 
@@ -135,10 +137,11 @@ impl Host {
                 }
                 let (h, p) = (h.clone(), pending.clone());
                 thread::spawn(move || {
+                    let called = s.local_addr().ok().map(|a| a.ip());
                     let accepted = h.handshake(s);
                     p.fetch_sub(1, Relaxed);
                     if let Some((link, first)) = accepted {
-                        h.serve(link, first);
+                        h.serve(link, first, called);
                     }
                 });
             }
@@ -199,7 +202,7 @@ impl Host {
         }
     }
 
-    fn serve(self: Arc<Self>, link: Link, first: Control) {
+    fn serve(self: Arc<Self>, link: Link, first: Control, called: Option<IpAddr>) {
         let Control::StreamRequest { width, height, hz } = first else { return };
         if self.busy.swap(true, Relaxed) {
             _ = link.writer.send(&Control::Error(LinkError::Busy.to_string()));
@@ -219,6 +222,7 @@ impl Host {
             sealer: Sealer::new(&link.keys.udp_to_client),
             opener: Mutex::new(Opener::new(&link.keys.udp_to_host)),
             peer: Default::default(),
+            called,
             packets: Default::default(),
             cursor: Default::default(),
             rect: Default::default(),
@@ -312,7 +316,7 @@ impl Host {
                         p.resend(frame, &missing).into_iter().map(|f| Datagram::Fragment(f).encode()).collect()
                     };
                     for d in again {
-                        _ = self.udp.send_to(&s.sealer.datagram(s.id, &d), from);
+                        _ = send_from(&self.udp, s.called, &s.sealer.datagram(s.id, &d), from);
                     }
                 }
                 Some(Datagram::MouseMove { x, y }) if self.allow_input.load(Relaxed) => {
@@ -395,7 +399,7 @@ impl Host {
             }
             let packet = s.sealer.datagram(s.id, d);
             let mut tries = 0;
-            while let Err(e) = self.udp.send_to(&packet, to) {
+            while let Err(e) = send_from(&self.udp, s.called, &packet, to) {
                 if !queue_full(&e) || tries == 10 {
                     self.cant_send(s, e);
                     break;

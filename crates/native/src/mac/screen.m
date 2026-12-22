@@ -9,6 +9,10 @@
 
 enum { VENDOR = 0x5353, PRODUCT = 0x0001 }; /* how we recognise our own */
 
+static bool is_ours(CGDirectDisplayID id) {
+    return CGDisplayVendorNumber(id) == VENDOR && CGDisplayModelNumber(id) == PRODUCT;
+}
+
 int sm_screens(sm_screen *out, int max) {
     @autoreleasepool {
         CGDirectDisplayID ids[32];
@@ -26,7 +30,7 @@ int sm_screens(sm_screen *out, int max) {
                 .px = turned ? h : w,
                 .py = turned ? w : h,
                 .primary = CGDisplayIsMain(ids[i]) != 0,
-                .ours = CGDisplayVendorNumber(ids[i]) == VENDOR && CGDisplayModelNumber(ids[i]) == PRODUCT,
+                .ours = is_ours(ids[i]),
                 .x = r.origin.x,
                 .y = r.origin.y,
                 .w = r.size.width,
@@ -64,8 +68,23 @@ int sm_screens(sm_screen *out, int max) {
 - (BOOL)applySettings:(CGVirtualDisplaySettings *)s;
 @end
 
-/* Switches to the mode with that many pixels, dense or not, and the nearest rate. */
-static void choose(CGDirectDisplayID id, int w, int h, int hz, bool dense) {
+static bool same_mode(CGDisplayModeRef a, CGDisplayModeRef b) {
+    return CGDisplayModeGetWidth(a) == CGDisplayModeGetWidth(b) && CGDisplayModeGetHeight(a) == CGDisplayModeGetHeight(b) &&
+           CGDisplayModeGetPixelWidth(a) == CGDisplayModeGetPixelWidth(b) &&
+           CGDisplayModeGetPixelHeight(a) == CGDisplayModeGetPixelHeight(b) &&
+           fabs(CGDisplayModeGetRefreshRate(a) - CGDisplayModeGetRefreshRate(b)) < 0.5;
+}
+
+static bool has_size(CGDirectDisplayID id, int w, int h) {
+    CGDisplayModeRef m = CGDisplayCopyDisplayMode(id);
+    bool yes = m && (int)CGDisplayModeGetPixelWidth(m) == w && (int)CGDisplayModeGetPixelHeight(m) == h;
+    if (m) CGDisplayModeRelease(m);
+    return yes;
+}
+
+/* Switches to the mode with that many pixels, dense or not, and the nearest
+ * rate. False if there was nothing to do. */
+static bool choose(CGDirectDisplayID id, int w, int h, int hz, bool dense) {
     NSDictionary *all = @{(__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes : @YES};
     NSArray *modes = CFBridgingRelease(CGDisplayCopyAllDisplayModes(id, (__bridge CFDictionaryRef)all));
     CGDisplayModeRef best = NULL;
@@ -80,34 +99,35 @@ static void choose(CGDirectDisplayID id, int w, int h, int hz, bool dense) {
             best = m;
         }
     }
-    if (best) CGDisplaySetDisplayMode(id, best, NULL);
+    CGDisplayModeRef is = CGDisplayCopyDisplayMode(id);
+    bool done = !best || (is && same_mode(is, best));
+    if (is) CGDisplayModeRelease(is);
+    return !done && CGDisplaySetDisplayMode(id, best, NULL) == kCGErrorSuccess;
 }
 
-/* The active displays with their modes. */
+/* The other active displays with their modes. */
 static NSArray<NSArray *> *modes_now(void) {
     NSMutableArray *all = [NSMutableArray new];
     CGDirectDisplayID ids[32];
     uint32_t n = 0;
     if (CGGetActiveDisplayList(32, ids, &n) != kCGErrorSuccess) return all;
     for (uint32_t i = 0; i < n; i++) {
-        CGDisplayModeRef m = CGDisplayCopyDisplayMode(ids[i]);
+        CGDisplayModeRef m = is_ours(ids[i]) ? NULL : CGDisplayCopyDisplayMode(ids[i]);
         if (m) [all addObject:@[ @(ids[i]), CFBridgingRelease(m) ]];
     }
     return all;
 }
 
 /* macOS keeps the resolutions for each set of displays, so another one may
- * change those that were there. They should stay as they were. */
+ * change those that were there. They should stay as they were. False if there
+ * was nothing to do. */
 static bool put_back(NSArray<NSArray *> *before) {
     CGDisplayConfigRef c = NULL;
     for (NSArray *d in before) {
         CGDirectDisplayID id = [d[0] unsignedIntValue];
         CGDisplayModeRef was = (__bridge CGDisplayModeRef)d[1], is = CGDisplayCopyDisplayMode(id);
         if (!is) continue;
-        bool same = CGDisplayModeGetWidth(was) == CGDisplayModeGetWidth(is) && CGDisplayModeGetHeight(was) == CGDisplayModeGetHeight(is) &&
-                    CGDisplayModeGetPixelWidth(was) == CGDisplayModeGetPixelWidth(is) &&
-                    CGDisplayModeGetPixelHeight(was) == CGDisplayModeGetPixelHeight(is) &&
-                    fabs(CGDisplayModeGetRefreshRate(was) - CGDisplayModeGetRefreshRate(is)) < 0.5;
+        bool same = same_mode(was, is);
         CGDisplayModeRelease(is);
         if (same || (!c && CGBeginDisplayConfiguration(&c) != kCGErrorSuccess)) continue;
         CGConfigureDisplayWithDisplayMode(c, id, was, NULL);
@@ -161,30 +181,38 @@ void *sm_extra_open(int w, int h, int hz, uint32_t *id, char *err, size_t errlen
             return NULL;
         }
         *id = v.displayID;
-        for (int i = 0; i < 50 && !CGDisplayIsActive(*id); i++) {
-            if (i == 10 && CGDisplayIsInMirrorSet(*id)) {
-                CGDisplayConfigRef c;
-                if (CGBeginDisplayConfiguration(&c) == kCGErrorSuccess) {
-                    CGConfigureDisplayMirrorOfDisplay(c, *id, kCGNullDirectDisplay);
-                    CGCompleteDisplayConfiguration(c, kCGConfigureForSession);
-                }
+        // One change sets off others, some of them a little later, so this is
+        // only done once everything has stayed as it should for a while. If it
+        // won't have the size after two seconds, it may keep what it has.
+        for (int i = 0, tries = 0, calm = 0; i < 100 && calm < 4; i++) {
+            usleep(50000);
+            bool there = CGDisplayIsActive(*id);
+            calm = there && (i >= 40 || has_size(*id, w, h)) ? calm + 1 : 0;
+            CGDisplayConfigRef c;
+            if (there && tries < 8 && (choose(*id, w, h, hz, dense) || put_back(before))) {
+                calm = 0;
+                tries++;
+            } else if (!there && i % 20 == 19 && CGDisplayIsInMirrorSet(*id) && CGBeginDisplayConfiguration(&c) == kCGErrorSuccess) {
+                CGConfigureDisplayMirrorOfDisplay(c, *id, kCGNullDirectDisplay);
+                CGCompleteDisplayConfiguration(c, kCGConfigureForSession);
             }
-            usleep(100000);
         }
         if (!CGDisplayIsActive(*id)) {
             sm_say(err, errlen, @"macOS didn't bring up the new display.", 0);
             return NULL;
         }
-        choose(*id, w, h, hz, dense);
-        for (int i = 0; i < 4 && !put_back(before); i++) usleep(80000);
         return (void *)CFBridgingRetain(v);
     }
 }
 
 void sm_extra_close(void *d) {
+    CGDirectDisplayID id;
     @autoreleasepool {
-        CFBridgingRelease(d); // it goes away with its last owner
-    }
+        CGVirtualDisplay *v = CFBridgingRelease(d);
+        id = v.displayID;
+    } // it goes away with its last owner
+    // The next one may follow at once, and the two should not get in each other's way.
+    for (int i = 0; i < 40 && CGDisplayIsActive(id); i++) usleep(50000);
 }
 
 /* ---- copying a display ---- */

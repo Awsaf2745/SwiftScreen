@@ -1,7 +1,7 @@
 //! Small things that work the same on Linux and macOS.
 use std::ffi::CStr;
 use std::io::Write;
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -58,6 +58,36 @@ pub fn tune_udp(s: &UdpSocket) {
 /// macOS says so, where other systems let us wait.
 pub fn queue_full(e: &std::io::Error) -> bool {
     e.raw_os_error() == Some(libc::ENOBUFS)
+}
+
+/// Sends from that address of this PC.
+pub(crate) fn send_as(s: &UdpSocket, from: Ipv4Addr, data: &[u8], to: SocketAddrV4) -> std::io::Result<usize> {
+    let addr = |ip: Ipv4Addr| libc::in_addr { s_addr: u32::from(ip).to_be() };
+    unsafe {
+        let mut name: libc::sockaddr_in = std::mem::zeroed();
+        name.sin_family = libc::AF_INET as _;
+        name.sin_port = to.port().to_be();
+        name.sin_addr = addr(*to.ip());
+        let mut part = libc::iovec { iov_base: data.as_ptr() as *mut _, iov_len: data.len() };
+        let mut space = [0u64; 8]; // more than enough, and aligned
+        let mut m: libc::msghdr = std::mem::zeroed();
+        m.msg_name = &mut name as *mut _ as *mut _;
+        m.msg_namelen = size_of_val(&name) as _;
+        m.msg_iov = &mut part;
+        m.msg_iovlen = 1;
+        m.msg_control = space.as_mut_ptr() as *mut _;
+        m.msg_controllen = libc::CMSG_SPACE(size_of::<libc::in_pktinfo>() as u32) as _;
+        let c = libc::CMSG_FIRSTHDR(&m);
+        (*c).cmsg_level = libc::IPPROTO_IP;
+        (*c).cmsg_type = libc::IP_PKTINFO;
+        (*c).cmsg_len = libc::CMSG_LEN(size_of::<libc::in_pktinfo>() as u32) as _;
+        let info = libc::in_pktinfo { ipi_ifindex: 0, ipi_spec_dst: addr(from), ipi_addr: addr(Ipv4Addr::UNSPECIFIED) };
+        (libc::CMSG_DATA(c) as *mut libc::in_pktinfo).write_unaligned(info);
+        match libc::sendmsg(s.as_raw_fd(), &m, 0) {
+            n if n >= 0 => Ok(n as usize),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
 }
 
 /// The IPv4 addresses of all network adapters that are in use, with their names.
