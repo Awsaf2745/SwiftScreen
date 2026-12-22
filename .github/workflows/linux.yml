@@ -33,17 +33,23 @@ jobs:
             dpkg-dev file imagemagick xvfb openbox xdotool x11-utils libgl1-mesa-dri libegl1 libegl-mesa0 libgles2 \
             fonts-dejavu-core libxcursor1 procps >/dev/null
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: ffmpeg
         with:
           path: /opt/swiftscreen-ffmpeg
           key: ffmpeg-${{ hashFiles('installer/linux/build-ffmpeg.sh') }}
       - name: Build FFmpeg
         run: sh installer/linux/build-ffmpeg.sh "$FFMPEG"
+      - uses: actions/cache/save@v4
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        with:
+          path: /opt/swiftscreen-ffmpeg
+          key: ffmpeg-${{ hashFiles('installer/linux/build-ffmpeg.sh') }}
       - name: Install Rust
         run: |
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -51,7 +57,7 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
           restore-keys: cargo-${{ hashFiles('Cargo.lock') }}-
       - name: Check
-        run: cargo clippy --workspace --all-targets --locked
+        run: cargo clippy --workspace --all-targets --locked --keep-going
       - name: Unit tests
         run: SWIFTSCREEN_SAMPLE=$PWD/linux-cpu.bin cargo test --workspace --locked
       - name: Build
@@ -62,6 +68,13 @@ jobs:
         run: |
           apt-get install -qy ./dist/*.deb >/dev/null
           env -u LD_LIBRARY_PATH bash installer/linux/test.sh /usr/bin/swiftscreen-host /usr/bin/swiftscreen-client "$PWD/target/release/examples/motion" "$PWD/results"
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

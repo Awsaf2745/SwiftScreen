@@ -170,7 +170,7 @@ impl Drop for VideoDecoder {
 #[allow(clippy::too_many_arguments)]
 pub fn bgrx_to_nv12(src: &[u8], stride: usize, nv12: &mut [u8], size: (usize, usize), x: usize, y: usize, w: usize, h: usize) {
     let (pw, ph) = size;
-    assert!(x % 2 == 0 && y % 2 == 0 && w % 2 == 0 && h % 2 == 0 && x + w <= pw && y + h <= ph);
+    assert!((x | y | w | h) & 1 == 0 && x + w <= pw && y + h <= ph);
     if w == 0 || h == 0 {
         return;
     }

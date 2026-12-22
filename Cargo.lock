@@ -482,7 +482,6 @@ name = "swiftscreen-native"
 version = "0.2.0"
 dependencies = [
  "cc",
- "libc",
  "pkg-config",
 ]
 

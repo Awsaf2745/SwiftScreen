@@ -19,5 +19,5 @@ windows-numerics = { workspace = true }
 swiftscreen-native = { path = "../native" }
 libc = "0.2"
 x11rb = { version = "0.13", features = [
-  "cursor", "damage", "dpms", "present", "randr", "resource_manager", "screensaver", "shm", "xfixes", "xinput", "xkb", "xtest",
+  "cursor", "damage", "dpms", "dri3", "present", "randr", "resource_manager", "screensaver", "shm", "xfixes", "xinput", "xkb", "xtest",
 ] }
