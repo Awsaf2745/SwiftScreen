@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use swiftscreen_core::log;
 use swiftscreen_core::os::x::{unsupported_session, Res, X};
-use x11rb::connection::Connection;
+use swiftscreen_core::util::arg;
 use x11rb::protocol::randr::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::ConnectionExt as _;
 use x11rb::wrapper::ConnectionExt as _;
@@ -275,13 +275,18 @@ impl VirtualDisplay {
         }
         let x = X::open().map_err(|e| e.to_string())?;
         _ = x.c.randr_query_version(1, 5).map(|c| c.reply());
-        match Self::on_output(&x, w, h, hz) {
-            Ok((device, undo)) => return Ok(Self { device, x, undo }),
-            Err(e) => log!("no usable output: {e}"),
+        // `--second-screen port|area` allows only one of the two ways.
+        let only = arg("--second-screen");
+        let allowed = |way: &str| only.as_deref().is_none_or(|o| o == way);
+        if allowed("port") {
+            match Self::on_output(&x, w, h, hz) {
+                Ok((device, undo)) => return Ok(Self { device, x, undo }),
+                Err(e) => log!("no usable output: {e}"),
+            }
         }
         // These lay out windows by outputs alone and would undo a larger desktop.
         let wm = x.window_manager();
-        if ["mutter", "muffin", "gnome"].iter().all(|n| !wm.to_ascii_lowercase().contains(n)) {
+        if allowed("area") && ["mutter", "muffin", "gnome"].iter().all(|n| !wm.to_ascii_lowercase().contains(n)) {
             match Self::larger_desktop(&x, w, h) {
                 Ok(undo) => return Ok(Self { device: AREA.into(), x, undo }),
                 Err(e) => log!("the desktop can't be extended: {e}"),

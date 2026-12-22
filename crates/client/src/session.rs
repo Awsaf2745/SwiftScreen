@@ -375,7 +375,7 @@ impl Session {
                     self.hz.store(hz, Relaxed);
                 }
                 Ok(Control::CursorShape { hot_x, hot_y, width, height, mut bgra }) => {
-                    for p in bgra.chunks_exact_mut(4) {
+                    for p in bgra.as_chunks_mut::<4>().0 {
                         let a = p[3] as u16;
                         for c in &mut p[..3] {
                             *c = (*c as u16 * a / 255) as u8;

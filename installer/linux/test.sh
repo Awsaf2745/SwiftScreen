@@ -23,7 +23,7 @@ DISPLAY=:71 "$host" --headless --source main --pin 123456 --config-dir "$out/h" 
 sleep 1
 DISPLAY=:71 "$motion" 60 40 60 >/dev/null & pids+=($!)
 DISPLAY=:72 "$client" --connect 127.0.0.1 --pin 123456 --stats --config-dir "$out/c" --log client.log 2>client.err & c=$!; pids+=("$c")
-until_true "grep -q 'shown [1-9]' client.log" 60
+until_true "grep -q 'shown [1-9]' client.log 2>/dev/null" 60
 sleep 6
 DISPLAY=:71 import -window root host.png; DISPLAY=:72 import -window root client.png
 fps=$(sed -n 's/.*shown \([0-9]*\) decoded.*/\1/p' client.log | tail -8 | sort -n | sed -n 4p)
@@ -33,10 +33,10 @@ check "pictures arrive and are shown" "[ '${fps:-0}' -ge 30 ]"
 # The pointer: 25% across and 75% down on the client is the same spot on the host.
 DISPLAY=:72 xdotool mousemove 100 100; sleep 0.3; DISPLAY=:72 xdotool mousemove 320 540; sleep 0.6
 check "the pointer lands on the same spot" "DISPLAY=:71 xdotool getmouselocation | grep -qE 'x:(319|320|321) y:(539|540|541)'"
-# Keys: a program on the host's side sees what is typed on the client.
-DISPLAY=:71 xev -root -event keyboard >xev.log 2>&1 & pids+=($!)
+# Keys, as the host's X server sees them: 38 is A, 113 is Left.
+DISPLAY=:71 stdbuf -oL xinput test-xi2 --root >keys.log 2>&1 & pids+=($!)
 sleep 0.5; DISPLAY=:72 xdotool key a Left; sleep 1
-check "keys arrive" "grep -q 'keysym 0x61, a' xev.log && grep -q 'keysym 0xff51, Left' xev.log"
+check "keys arrive" "grep -A3 RawKeyPress keys.log | grep -q 'detail: 38' && grep -A3 RawKeyPress keys.log | grep -q 'detail: 113'"
 # Closing the viewer ends both sides' session quickly.
 DISPLAY=:72 xdotool key ctrl+alt+q; until_true "! kill -0 $c 2>/dev/null" 12
 check "the viewer closes when asked" "! kill -0 $c 2>/dev/null && grep -q 'finished: Here' client.log"
@@ -45,7 +45,7 @@ check "the host notices" "grep -q 'client gone' host.log"
 
 # Paired now: no PIN needed, and lost packets are recovered.
 DISPLAY=:72 "$client" --connect 127.0.0.1 --window --drop 3 --config-dir "$out/c" --log client2.log & c=$!; pids+=("$c")
-until_true "grep -q 'shown [1-9]' client2.log" 60; sleep 5
+until_true "grep -q 'shown [1-9]' client2.log 2>/dev/null" 60; sleep 5
 fps=$(sed -n 's/.*shown \([0-9]*\) decoded.*/\1/p' client2.log | tail -6 | sort -n | sed -n 3p)
 echo "      median ${fps:-0} fps with 3% of packets lost"
 check "reconnects without a PIN, and copes with loss" "[ '${fps:-0}' -ge 25 ]"
