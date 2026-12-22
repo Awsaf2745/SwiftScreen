@@ -17,6 +17,8 @@
 @interface SMViewer : NSWindow <NSWindowDelegate>
 @property(nonatomic) SMVideo *video;
 @property(nonatomic) BOOL windowed;
+/* The display it belongs on when it covers one. */
+@property(nonatomic) CGDirectDisplayID place;
 /* Whether the system has ever said that the window can be seen. Until then its
  * word isn't trusted, as a black screen is the worst that can happen. */
 @property(nonatomic) BOOL seen;
@@ -26,6 +28,8 @@ static SMViewer *viewer;
 static _Atomic(uint32_t) shown_on; /* the display that the window is on */
 
 static int pixel(double v, double k) { return (int)lround(v * k); }
+
+static CGDirectDisplayID display_of(NSScreen *s) { return [s.deviceDescription[@"NSScreenNumber"] unsignedIntValue]; }
 
 @implementation SMVideo
 - (BOOL)isFlipped {
@@ -163,12 +167,18 @@ static int pixel(double v, double k) { return (int)lround(v * k); }
     if (!self.windowed) self.level = up ? NSMainMenuWindowLevel + 1 : NSNormalWindowLevel;
 }
 
+/* While displays come and go, macOS may push the window to another one. */
 - (void)screensChanged:(NSNotification *)n {
-    if (!self.windowed) [self arrange:self.screen ?: NSScreen.screens.firstObject];
+    if (self.windowed) return;
+    NSScreen *s = self.screen ?: NSScreen.screens.firstObject;
+    for (NSScreen *i in NSScreen.screens) {
+        if (display_of(i) == self.place) s = i;
+    }
+    [self arrange:s];
 }
 - (void)noteScreen {
-    NSNumber *number = self.screen.deviceDescription[@"NSScreenNumber"];
-    if (number) atomic_store(&shown_on, number.unsignedIntValue);
+    CGDirectDisplayID d = display_of(self.screen);
+    if (d) atomic_store(&shown_on, d);
 }
 - (void)windowDidChangeScreen:(NSNotification *)n {
     [self noteScreen];
@@ -236,6 +246,7 @@ void *sm_view_open(const char *title, int windowed) {
         viewer.video = v;
         [viewer.contentView addSubview:v];
         viewer.delegate = viewer;
+        viewer.place = display_of(s);
         [viewer arrange:s];
         [NSNotificationCenter.defaultCenter addObserver:viewer
                                                selector:@selector(screensChanged:)
@@ -282,7 +293,9 @@ void sm_view_size(int *w, int *h, double *scale) {
 void sm_view_toggle(void) {
     @autoreleasepool {
         viewer.windowed = !viewer.windowed;
-        [viewer arrange:viewer.screen ?: home()];
+        NSScreen *s = viewer.screen ?: home();
+        viewer.place = display_of(s);
+        [viewer arrange:s];
         [viewer makeKeyAndOrderFront:nil];
     }
 }
