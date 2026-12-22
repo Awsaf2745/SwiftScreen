@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::cursor::Handle;
-use x11rb::properties::{WmHints, WmHintsState, WmSizeHints};
+use x11rb::properties::{WmHints, WmHintsState, WmSizeHints, WmSizeHintsSpecification::UserSpecified};
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
 use x11rb::wrapper::ConnectionExt as _;
@@ -496,6 +496,7 @@ pub fn run(o: Options, app: &mut dyn App) -> Res<Outcome> {
     let icon = icon_png(o.title);
     x.describe(window, o.title, &crate::startup::id(o.title), icon)?;
     let mut hints = WmSizeHints::new();
+    hints.position = Some((UserSpecified, at.0, at.1)); // or the window manager picks a screen
     hints.min_size = Some((pixels.0 as i32, pixels.1 as i32));
     hints.max_size = hints.min_size;
     hints.set_normal_hints(c, window)?;

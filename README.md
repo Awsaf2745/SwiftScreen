@@ -105,6 +105,9 @@ client also works on Wayland, through XWayland.
 
 On a Mac: Control+Option+F, Control+Option+S and Control+Option+Q.
 
+If the client has several screens, the picture fills the one that the app's window is on. To move
+it, press F11, drag the window over, and press F11 again.
+
 Everything else you type or click goes to the host. You can turn that off in the
 host's settings. Keys keep their place on the keyboard, so Command on a Mac is the Windows key
 on a PC, and the other way round.
