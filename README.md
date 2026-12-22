@@ -134,8 +134,8 @@ one otherwise.
 On a Mac, the host records with ScreenCaptureKit and encodes with VideoToolbox. The client decodes
 with VideoToolbox and draws with Metal.
 
-On Windows and the Mac, pictures never leave the GPU uncompressed. The cursor travels separately, so moving it
-doesn't need a video frame. Lost packets are resent individually; a new keyframe is
+On Windows and the Mac, pictures never leave the GPU uncompressed. The cursor travels separately,
+so moving it doesn't need a video frame. Lost packets are resent individually; a new keyframe is
 only a last resort, and bitrate backs off when loss persists.
 
 Pairing uses SPAKE2, so the PIN is never sent and can't be guessed offline. All traffic
@@ -202,8 +202,9 @@ With certificates from Apple's developer program in the keychain, set `SIGN_APP`
 their names. After having the result notarized, macOS opens it without the detour through its settings.
 
 For measuring: `cargo run --example motion -- 20 1960` draws a window that changes on every
-refresh for 20 seconds, at desktop x position 1960 (the second screen). Both apps accept `--log <file>`; the client also takes `--connect <address>`,
-`--pin`, `--window`, `--stats`, `--fast`, `--hz <n>` and `--drop <percent>` (simulated
-packet loss). The host takes `--headless`, `--source main`, `--port` and `--bind`.
+refresh for 20 seconds, at desktop x position 1960 (the second screen). Both apps accept
+`--log <file>`; the client also takes `--connect <address>`, `--pin`, `--window`, `--stats`,
+`--fast`, `--hz <n>` and `--drop <percent>` (simulated packet loss). The host takes `--headless`,
+`--source main`, `--port` and `--bind`.
 On Linux, `--encoder nvenc|vaapi|cpu` and the client's `--cpu` get around a faulty graphics driver.
 On a Mac, the host takes `--encoder steady|usual|cpu`.
