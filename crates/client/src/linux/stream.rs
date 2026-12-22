@@ -493,8 +493,7 @@ fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: bool) ->
     };
     let r = view.run();
     view.release_all();
-    _ = session.writer.send(&Control::Bye);
-    session.end(End::Here);
+    session.leave();
     for t in threads {
         _ = t.join();
     }

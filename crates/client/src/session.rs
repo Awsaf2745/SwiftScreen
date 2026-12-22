@@ -175,6 +175,20 @@ impl Session {
         _ = self.udp.send(&self.sealer.datagram(self.id, &d.encode()));
     }
 
+    /// Ends the session because the user wants to. The reason is settled before
+    /// the host hears of it: it hangs up at once, which would otherwise count as
+    /// a lost connection, and those are reconnected.
+    pub fn leave(&self) {
+        {
+            let mut e = self.ended.lock().unwrap();
+            if self.alive.swap(false, Relaxed) {
+                *e = Some(End::Here);
+            }
+        }
+        _ = self.writer.send(&Control::Bye);
+        self.end(End::Here);
+    }
+
     pub fn end(&self, why: End) {
         let mut e = self.ended.lock().unwrap();
         if self.alive.swap(false, Relaxed) {

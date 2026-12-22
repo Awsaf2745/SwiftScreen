@@ -42,6 +42,15 @@ DISPLAY=:72 xdotool key ctrl+alt+q; until_true "! kill -0 $c 2>/dev/null" 12
 check "the viewer closes when asked" "! kill -0 $c 2>/dev/null && grep -q 'finished: Here' client.log"
 until_true "grep -q 'client gone' host.log" 20
 check "the host notices" "grep -q 'client gone' host.log"
+# It must always count as the user's wish, or the client would reconnect by itself.
+here=0
+for i in 1 2 3 4 5; do
+    DISPLAY=:72 "$client" --connect 127.0.0.1 --config-dir "$out/c" --log "again$i.log" & c=$!; pids+=("$c")
+    until_true "grep -q 'shown [1-9]' again$i.log 2>/dev/null" 40
+    DISPLAY=:72 xdotool key ctrl+alt+q; until_true "! kill -0 $c 2>/dev/null" 12
+    grep -q "finished: Here" "again$i.log" && here=$((here + 1))
+done
+check "leaving on purpose is never taken for a lost connection ($here of 5)" "[ $here = 5 ]"
 
 # Paired now: no PIN needed, and lost packets are recovered.
 DISPLAY=:72 "$client" --connect 127.0.0.1 --window --drop 3 --config-dir "$out/c" --log client2.log & c=$!; pids+=("$c")

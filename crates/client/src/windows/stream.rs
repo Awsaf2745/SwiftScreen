@@ -421,8 +421,7 @@ unsafe fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: b
     if let Ok(p) = power {
         _ = UnregisterPowerSettingNotification(p);
     }
-    _ = session.writer.send(&Control::Bye);
-    session.end(End::Here);
+    session.leave();
     for t in threads {
         _ = t.join();
     }
