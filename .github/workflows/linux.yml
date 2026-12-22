@@ -89,6 +89,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: test-tools
+          retention-days: 1
           path: |
             target/release/examples/motion
             linux-cpu.bin
@@ -127,8 +128,9 @@ jobs:
         if: always()
         with:
           name: desktops-${{ env.NAME }}
+          retention-days: 5
           path: |
-            results/*.png
+            results/*.jpg
             results/*.log
             results/*.txt
 
@@ -189,6 +191,7 @@ jobs:
         if: always()
         with:
           name: results-${{ env.NAME }}
+          retention-days: 5
           path: |
             results*/*.png
             results*/*.log

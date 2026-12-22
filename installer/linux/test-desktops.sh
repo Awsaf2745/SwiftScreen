@@ -108,4 +108,6 @@ finish
 begin two-screens 2560x720 "" openbox
 begin unlisted-screen 1280x720 "-extension RANDR" openbox
 finish
+# GitHub keeps these for a while, and there are many.
+mogrify -format jpg -quality 80 ./*.png && rm -f ./*.png
 exit "$all"
