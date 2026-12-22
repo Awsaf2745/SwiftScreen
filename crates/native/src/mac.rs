@@ -4,7 +4,10 @@
 use crate::ffi::{with_error, Opaque};
 use crate::paint::{owned, Canvas};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 #[repr(C)]
 struct RawEvent {
@@ -96,8 +99,7 @@ extern "C" {
     fn sm_enc_close(e: *mut Opaque);
 
     fn sm_screens(out: *mut RawScreen, max: c_int) -> c_int;
-    fn sm_extra_open(w: c_int, h: c_int, hz: c_int, id: *mut u32, err: *mut c_char, n: usize) -> *mut c_void;
-    fn sm_extra_close(d: *mut c_void);
+    fn sm_add_screen(w: c_int, h: c_int, hz: c_int, err: *mut c_char, n: usize) -> u32;
     fn sm_cap_open(display: u32, w: c_int, h: c_int, hz: c_int, err: *mut c_char, n: usize) -> *mut Opaque;
     fn sm_cap_next(c: *mut Opaque, ms: c_int, out: *mut *mut Opaque, at_us: *mut u64, err: *mut c_char, n: usize) -> c_int;
     fn sm_cap_close(c: *mut Opaque);
@@ -112,6 +114,8 @@ extern "C" {
     fn sm_caps() -> c_int;
     fn sm_caps_set(on: c_int);
     fn sm_double_click() -> f64;
+
+    fn alarm(seconds: u32) -> u32;
 }
 
 fn c(s: &str) -> CString {
@@ -511,9 +515,44 @@ pub struct Screen {
     pub hz: f64,
 }
 
-pub fn screens() -> Vec<Screen> {
-    let mut all = [RawScreen::default(); 32];
+/// The displays, as far as this process can tell.
+fn raw_screens() -> Vec<RawScreen> {
+    let mut all = vec![RawScreen::default(); 32];
     let n = unsafe { sm_screens(all.as_mut_ptr(), all.len() as _) };
+    all.truncate(n as usize);
+    all
+}
+
+/// Gets the size in pixels of the displays that were added after this process
+/// had first looked at them: from another process, as macOS doesn't tell us.
+fn look_up(all: &mut [RawScreen]) {
+    static KNOWN: Mutex<(Vec<RawScreen>, Option<Instant>)> = Mutex::new((vec![], None));
+    let mut k = KNOWN.lock().unwrap();
+    let find = |known: &[RawScreen], s: &RawScreen| {
+        let same = |n: &&RawScreen| n.px > 0 && (n.id, n.w, n.h) == (s.id, s.w, s.h);
+        known.iter().find(same).map(|n| (n.px, n.py, n.hz))
+    };
+    let news = all.iter().any(|s| s.px == 0 && find(&k.0, s).is_none());
+    if news && k.1.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
+        let of = |line: &str| {
+            let v: Vec<f64> = line.split(' ').filter_map(|v| v.parse().ok()).collect();
+            let [id, px, py, w, h, hz] = v[..] else { return None };
+            Some(RawScreen { id: id as u32, px: px as i32, py: py as i32, w, h, hz, ..Default::default() })
+        };
+        let said = again(&[LIST]).stdin(Stdio::null()).output().map(|o| o.stdout).unwrap_or_default();
+        *k = (String::from_utf8_lossy(&said).lines().filter_map(of).collect(), Some(Instant::now()));
+    }
+    for s in all.iter_mut().filter(|s| s.px == 0) {
+        // Points are better than nothing.
+        (s.px, s.py, s.hz) = find(&k.0, s).unwrap_or((s.w as i32, s.h as i32, 0.0));
+    }
+}
+
+pub fn screens() -> Vec<Screen> {
+    let mut all = raw_screens();
+    if all.iter().any(|s| s.px == 0) {
+        look_up(&mut all);
+    }
     let of = |s: &RawScreen| Screen {
         id: s.id,
         pixels: (s.px as u32, s.py as u32),
@@ -522,27 +561,101 @@ pub fn screens() -> Vec<Screen> {
         at: (s.x, s.y, s.w, s.h),
         hz: s.hz,
     };
-    all[..n as usize].iter().map(of).collect()
+    all.iter().map(of).collect()
+}
+
+const LIST: &str = "--list-displays";
+const HOLD: &str = "--hold-display";
+
+/// This program once more, for `helper` to do something.
+fn again(args: &[&str]) -> Command {
+    let mut c = Command::new(std::env::current_exe().unwrap_or_default());
+    c.args(args);
+    c
+}
+
+/// Does what another copy of this program has started this one for. False if
+/// none has. Must come before anything else that has to do with displays.
+pub fn helper() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Should macOS never answer, this process ends by itself.
+    let within = |seconds| unsafe { alarm(seconds) };
+    match args[..] {
+        [LIST] => {
+            within(5);
+            for s in raw_screens() {
+                println!("{} {} {} {} {} {}", s.id, s.px, s.py, s.w, s.h, s.hz);
+            }
+        }
+        [HOLD, w, h, hz] => {
+            let n = |s: &str| s.parse().unwrap_or(0);
+            let mut id = 0;
+            within(20);
+            let why = read(256, |e, len| id = unsafe { sm_add_screen(n(w), n(h), n(hz), e, len) });
+            within(0);
+            println!("{id} {why}");
+            if id != 0 {
+                // The other one has the end of this. Whatever becomes of it, we
+                // end after it, and the display with us.
+                _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// For up to three seconds.
+fn wait_until(mut done: impl FnMut() -> bool) -> bool {
+    for _ in 0..60 {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
 }
 
 /// A display that isn't there. Goes away again when dropped.
 pub struct ExtraScreen {
-    raw: *mut c_void,
+    /// It lives in a process of its own; `sm_add_screen` knows why.
+    holder: Child,
     pub id: u32,
 }
-unsafe impl Send for ExtraScreen {}
 
 impl ExtraScreen {
     pub fn new(w: u32, h: u32, hz: u32) -> Result<Self, String> {
-        let mut id = 0;
-        let raw = with_error(|e, n| unsafe { sm_extra_open(w as _, h as _, hz as _, &mut id, e, n) })?;
-        Ok(Self { raw, id })
+        let size = [w, h, hz].map(|v| v.to_string());
+        let mut c = again(&[HOLD, &size[0], &size[1], &size[2]]);
+        let mut holder = c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| format!("Couldn't start what adds a display ({e})."))?;
+        let mut said = String::new();
+        _ = BufReader::new(holder.stdout.take().unwrap()).read_line(&mut said);
+        let (id, why) = said.trim().split_once(' ').unwrap_or((said.trim(), ""));
+        let me = Self { holder, id: id.parse().unwrap_or(0) };
+        if me.id == 0 {
+            return Err(if why.is_empty() { "macOS didn't answer when asked for a display." } else { why }.into());
+        }
+        match wait_until(|| me.is_there()) {
+            true => Ok(me),
+            false => Err("macOS didn't bring up the new display.".into()),
+        }
+    }
+
+    fn is_there(&self) -> bool {
+        raw_screens().iter().any(|s| s.id == self.id)
     }
 }
 
 impl Drop for ExtraScreen {
     fn drop(&mut self) {
-        unsafe { sm_extra_close(self.raw) };
+        drop(self.holder.stdin.take());
+        if !wait_until(|| !matches!(self.holder.try_wait(), Ok(None))) {
+            _ = self.holder.kill();
+            _ = self.holder.wait();
+        }
+        // The next one may follow at once, and the two shouldn't meet.
+        wait_until(|| !self.is_there());
     }
 }
 

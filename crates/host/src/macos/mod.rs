@@ -106,7 +106,7 @@ pub fn show_error(s: &str) {
 }
 
 pub fn run_as_helper() -> Option<Result<(), String>> {
-    None
+    native::helper().then_some(Ok(()))
 }
 
 /// The most that Apple's H.264 encoders take.
@@ -121,7 +121,7 @@ fn fit(size: (u32, u32), most: (u32, u32)) -> (u32, u32) {
     (even(size.0), even(size.1))
 }
 
-/// A display that isn't there. macOS takes it away should this process die.
+/// A display that isn't there. macOS takes it away whatever happens to us.
 pub struct VirtualDisplay {
     _screen: ExtraScreen,
     pub device: String,
@@ -149,31 +149,5 @@ mod tests {
         assert_eq!(fit((5120, 1440), LARGEST), (4096, 1152));
         assert_eq!(fit((3024, 1964), (1920, 1080)), (1662, 1080));
         assert_eq!(fit((1367, 769), LARGEST), (1366, 768));
-    }
-
-    /// Adds a few displays, each right after the last one is gone.
-    #[test]
-    #[ignore]
-    fn adds_screens() {
-        let all = || native::screens().iter().map(|s| (s.id, s.pixels, s.hz as u32, s.ours)).collect::<Vec<_>>();
-        let before = all();
-        for (w, h, hz) in [(1920, 1080, 60), (1280, 800, 60), (3840, 2160, 60), (1920, 1080, 120), (1366, 768, 144)] {
-            let start = Instant::now();
-            let v = VirtualDisplay::create(w, h, hz).unwrap();
-            let there = start.elapsed();
-            let now = all();
-            println!("{w}x{h}@{hz}: {now:?} after {there:?}");
-            let (ours, others): (Vec<_>, Vec<_>) = now.into_iter().partition(|s| s.3);
-            assert_eq!(others, before);
-            let got = ours[0].2; // some rates may be refused
-            assert!(got == hz || got == 60);
-            assert_eq!(ours, [(v.device.parse().unwrap(), (w, h), got, true)]);
-            let s = native::screens().into_iter().find(|s| s.ours).unwrap();
-            assert_eq!((s.at.2, s.at.3), if w > 2880 { (w as f64 / 2.0, h as f64 / 2.0) } else { (w as f64, h as f64) });
-            let start = Instant::now();
-            drop(v);
-            println!("gone after {:?}", start.elapsed());
-            assert_eq!(all(), before);
-        }
     }
 }

@@ -1,6 +1,7 @@
 // Small helpers for test.sh:
 //   motion <seconds> <display>   shows a window that changes as often as the display can
 //   screens                      lists the displays
+//   mode <width> <height>        changes the main display's resolution
 //   where                        prints the mouse's position
 //   move <x> <y>                 moves the mouse there
 //   leave                        presses Control+Option+Q
@@ -85,6 +86,16 @@ case "screens":
         let b = CGDisplayBounds(id), m = CGDisplayCopyDisplayMode(id)
         print("display \(Int(b.minX)) \(Int(b.minY)) \(Int(b.width)) \(Int(b.height)) pixels \(m?.pixelWidth ?? 0)x\(m?.pixelHeight ?? 0) hz \(m?.refreshRate ?? 0) vendor \(CGDisplayVendorNumber(id))")
     }
+case "mode":
+    let d = CGMainDisplayID(), all = CGDisplayCopyAllDisplayModes(d, nil) as? [CGDisplayMode] ?? []
+    guard let m = all.first(where: { $0.pixelWidth == Int(number(1)) && $0.pixelHeight == Int(number(2)) }) else {
+        print("the display doesn't have that resolution")
+        exit(1)
+    }
+    var c: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&c)
+    CGConfigureDisplayWithDisplayMode(c, d, m, nil)
+    exit(CGCompleteDisplayConfiguration(c, .forSession) == .success ? 0 : 1)
 case "where":
     let p = CGEvent(source: nil)!.location
     print(Int(p.x), Int(p.y))

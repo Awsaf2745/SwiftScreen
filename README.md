@@ -52,6 +52,8 @@ ask about once a month whether the host may go on recording the screen.
 
 macOS has no official way to add a display. The host uses one that is built in but not
 documented, so a future macOS may break it. Mirroring the main screen would go on working.
+While a client is connected, a second `swiftscreen-host` process holds the new display, so that
+it goes away whatever happens to the first.
 
 To remove an app, turn off *Start when I log in* in its settings, quit it, and move it from
 Applications to the Trash.

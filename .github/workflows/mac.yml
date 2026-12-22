@@ -62,9 +62,10 @@ jobs:
       - name: Play input
         if: success() || failure()
         run: cargo run --locked -p swiftscreen-core --example echo
+      # How fast they can be recorded takes longer to find out, so only when asked for.
       - name: Add displays
         if: success() || failure()
-        run: cargo test --locked -p swiftscreen-host adds_screens -- --ignored --nocapture
+        run: cargo run --locked -p swiftscreen-core --example displays ${{ contains(github.event.head_commit.message, '[measure]') && '-- ./try' || '' }}
       - name: Pack
         if: success() || failure()
         run: bash installer/mac/build-pkg.sh
@@ -90,10 +91,6 @@ jobs:
             cat ~/Library/Application\ Support/SwiftScreen/$(echo $k | tr HC hc).log || true; ls ~/Library/LaunchAgents
           done
           exit ${bad:-0}
-      # Takes half a minute, so only when asked for.
-      - name: Measure how fast displays can be recorded
-        if: (success() || failure()) && contains(github.event.head_commit.message, '[measure]')
-        run: cargo run --locked -p swiftscreen-core --example rate -- "$PWD/try"
       - name: Run host and client together
         if: success() || failure()
         run: bash installer/mac/test.sh "$PWD/try" "$PWD/results"

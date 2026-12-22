@@ -115,16 +115,16 @@ void sm_enc_close(sm_enc *e);
 /* ---- screen.m, for any thread ---- */
 typedef struct {
     uint32_t id;
-    int32_t px, py; /* in pixels */
+    int32_t px, py; /* in pixels, 0 if this process can't tell */
     int32_t primary, ours;
     double x, y, w, h; /* on the desktop, in points */
     double hz;         /* 0 if it doesn't say */
 } sm_screen;
 int sm_screens(sm_screen *out, int max);
 
-/* Makes a display that isn't there. */
-void *sm_extra_open(int w, int h, int hz, uint32_t *id, char *err, size_t errlen);
-void sm_extra_close(void *d);
+/* Adds a display that isn't there, until this process ends, and returns its id
+ * or 0. Only for a process that does nothing else. */
+uint32_t sm_add_screen(int w, int h, int hz, char *err, size_t errlen);
 
 typedef struct sm_cap sm_cap;
 sm_cap *sm_cap_open(uint32_t display, int w, int h, int hz, char *err, size_t errlen);

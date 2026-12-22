@@ -1,20 +1,46 @@
 name: Windows
-# Temporary: a look at how a Mac takes extra displays of different sizes.
+# Builds the installers and tries them on a Windows without Parsec's driver.
 on:
   push:
     paths: ["installer/*", "crates/host/src/windows/driver.rs", ".github/workflows/windows.yml"]
 permissions:
   contents: read
 jobs:
-  probe:
-    runs-on: macos-15
-    timeout-minutes: 5
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Probe
+      - name: Build and test
+        shell: pwsh
         run: |
-          clang -fobjc-arc -mmacosx-version-min=12.3 -Wno-deprecated-declarations -o probe installer/probe.m -framework AppKit
-          for c in plain asked place mode main byplace bymode plain; do
-            echo "=== $c"; ./probe $c; sleep 1.2
-          done
-          ./probe list
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress | Out-Null }
+          installer\build-installers.ps1
+          cargo test --workspace --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install, use the driver, uninstall
+        shell: pwsh
+        run: |
+          function Check($what, $ok) { if ($ok) { "ok    $what" } else { "FAIL  $what"; $script:bad = 1 } }
+          function Driver { [bool](Get-PnpDevice -Class Display -ErrorAction Ignore | Where-Object FriendlyName -like 'Parsec*') }
+          Get-ComputerInfo -Property OsName, OsBuildNumber | Format-List
+          Check 'the driver is missing at first' (-not (Driver))
+          $setup = Get-Item dist\SwiftScreen-Host-Setup-*.exe
+          $t = Measure-Command { Start-Process $setup /S -Wait }
+          "installing took $([int]$t.TotalSeconds) s"
+          $dir = "$env:LOCALAPPDATA\Programs\SwiftScreen Host"
+          Check 'the app is installed' (Test-Path "$dir\swiftscreen-host.exe")
+          Check 'and so is the driver' (Driver)
+          Get-PnpDevice -Class Display | Format-Table Status, FriendlyName
+          $t = Measure-Command { Start-Process $setup /S -Wait }
+          Check "again, with the driver there, it takes no time ($([int]$t.TotalSeconds) s)" ($t.TotalSeconds -lt 10)
+          cargo test --release --locked -p swiftscreen-host adds_a_screen -- --ignored
+          Check 'the driver adds a screen' ($LASTEXITCODE -eq 0)
+          Start-Process "$dir\Uninstall.exe" "/S _?=$dir" -Wait
+          Check 'uninstalling removes the app' (-not (Test-Path "$dir\swiftscreen-host.exe"))
+          exit [int]$bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-installers
+          path: dist/*
