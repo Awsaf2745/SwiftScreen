@@ -35,3 +35,19 @@ pub fn check(file: &[u8], decode: impl FnOnce(&[Vec<u8>]) -> (u32, u32, Vec<u8>)
     let x = (frames.len() - 1) * 8 % (w - 32) + 16;
     assert!(p[h * 3 / 4 * w + x] > 200, "the moving square isn't where the last frame put it");
 }
+
+/// 320 by 180, the left half in one colour and the right half in another.
+#[cfg(unix)]
+pub fn halves(left: [u8; 3], right: [u8; 3]) -> Vec<u8> {
+    let (w, h) = (320usize, 180usize);
+    let mut v = vec![0; w * h * 3 / 2];
+    for y in 0..h {
+        v[y * w..][..w / 2].fill(left[0]);
+        v[y * w + w / 2..][..w / 2].fill(right[0]);
+    }
+    for (i, c) in v[w * h..].iter_mut().enumerate() {
+        let side = if i % w < w / 2 { left } else { right };
+        *c = side[1 + i % 2];
+    }
+    v
+}

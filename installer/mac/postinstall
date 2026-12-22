@@ -1,0 +1,13 @@
+#!/bin/bash
+app="/Applications/@NAME@.app"
+user=$(stat -f %Su /dev/console)
+register=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+[ -x "$register" ] && "$register" -f "$app"
+# Without a certificate from Apple, a permission belongs to this very build. One
+# that was given to an older build would stay on the list, on but without effect.
+if codesign -dv "$app" 2>&1 | grep -q 'Signature=adhoc'; then
+    tccutil reset ScreenCapture @ID@
+    tccutil reset Accessibility @ID@
+fi
+[ "$user" != root ] && launchctl asuser "$(id -u "$user")" sudo -u "$user" open "$app"
+exit 0

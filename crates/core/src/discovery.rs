@@ -1,6 +1,7 @@
 //! Finds hosts on the local network with a small UDP broadcast.
 use crate::wire::{Reader, Writer};
 pub use crate::util::local_addresses;
+use crate::util::stay_on;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,7 @@ pub fn search(port: u16, known: &[SocketAddr], wait: Duration) -> Vec<Found> {
         .chain(Some(Ipv4Addr::LOCALHOST))
         .filter_map(|ip| {
             let s = UdpSocket::bind((ip, 0)).ok()?;
+            stay_on(&s, ip);
             s.set_broadcast(true).ok()?;
             s.set_nonblocking(true).ok()?;
             let to = if ip.is_loopback() { ip } else { Ipv4Addr::BROADCAST };

@@ -2,10 +2,15 @@
 #[cfg(target_os = "linux")]
 #[path = "linux/mod.rs"]
 mod os;
+#[cfg(target_os = "macos")]
+#[path = "macos/mod.rs"]
+mod os;
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
 mod os;
 mod pacer;
+#[cfg(unix)]
+mod player;
 #[cfg(test)]
 mod sample;
 mod session;
@@ -178,7 +183,8 @@ impl Launcher {
                 self.ask_pin = true;
             }
             LinkError::Io(_) => {
-                self.message = Some("Couldn't reach that PC. Check that SwiftScreen Host is open there and allowed through its firewall.".into());
+                let m = "Couldn't reach that PC. Check that SwiftScreen Host is open there and allowed through its firewall.";
+                self.message = Some(format!("{m}{}", os::NETWORK_HINT));
                 if !self.ask_pin {
                     self.target = None;
                 }
@@ -327,7 +333,7 @@ impl App for Launcher {
             return None;
         }
         c.set("told", 1);
-        Some("Still running here, ready to connect. Right-click the icon to quit.".into())
+        Some(format!("Still running here, ready to connect. {}", ui::TRAY_HINT))
     }
 
     fn tick(&mut self, window: WindowId) -> bool {

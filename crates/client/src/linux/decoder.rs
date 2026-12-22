@@ -1,16 +1,10 @@
 //! H.264 decoding, on the GPU where possible.
 use super::Gpu;
+use crate::player::Picture;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use swiftscreen_core::log;
 use swiftscreen_core::util::flag;
 use swiftscreen_native::{Frame, VideoDecoder};
-
-/// A decoded picture. Holding it keeps its slot in the decoder's pool busy.
-pub struct Picture {
-    pub frame: Frame,
-    pub size: (u32, u32),
-    pub captured_us: u64,
-}
 
 /// The way of decoding to try next. Ways that turned out not to work on this PC
 /// are not tried again until the app is restarted.

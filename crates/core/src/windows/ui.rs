@@ -24,6 +24,9 @@ pub fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
 
 pub type WindowId = HWND;
 
+/// How to get at the app once its window is closed.
+pub const TRAY_HINT: &str = "Right-click the icon to quit.";
+
 /// As a number, which any thread may hold.
 pub fn raw(w: WindowId) -> isize {
     w.0 as isize

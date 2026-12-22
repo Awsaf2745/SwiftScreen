@@ -10,7 +10,7 @@ use swiftscreen_core::crypto::{Opener, Sealer};
 use swiftscreen_core::geom::Rect;
 use swiftscreen_core::link::{self, Accept, Link, LinkError, LinkWriter};
 use swiftscreen_core::ui::Waker;
-use swiftscreen_core::util::{boost_thread, log_all, now_us, random, Sleeper};
+use swiftscreen_core::util::{boost_thread, log_all, now_us, queue_full, random, Sleeper};
 use swiftscreen_core::video::Packetizer;
 use swiftscreen_core::wire::{Control, Datagram};
 use swiftscreen_core::{discovery, log};
@@ -62,6 +62,8 @@ pub struct Session {
     pub last_sent: AtomicU64,
     pub last_key: AtomicU64,
     pub ticker: OnceLock<thread::Thread>,
+    /// The user has been told that nothing gets out.
+    told: AtomicBool,
 }
 
 pub fn new_pin() -> String {
@@ -227,6 +229,7 @@ impl Host {
             last_sent: Default::default(),
             last_key: Default::default(),
             ticker: OnceLock::new(),
+            told: Default::default(),
         });
         log!("client {} connected, wants {want:?}", link.peer_name);
         *self.session.lock().unwrap() = Some(session.clone());
@@ -347,6 +350,7 @@ impl Host {
 
     fn stream(self: &Arc<Self>, s: &Arc<Session>, want: (u32, u32, u32)) -> Result<(), String> {
         boost_thread();
+        os::ready()?;
         let _awake = os::keep_awake();
         let source = self.source.lock().unwrap().clone();
         let display = match &source {
@@ -389,11 +393,32 @@ impl Host {
             if i >= 64 && i % 32 == 0 {
                 pace.sleep_us(400);
             }
-            _ = self.udp.send_to(&s.sealer.datagram(s.id, d), to);
+            let packet = s.sealer.datagram(s.id, d);
+            let mut tries = 0;
+            while let Err(e) = self.udp.send_to(&packet, to) {
+                if !queue_full(&e) || tries == 10 {
+                    self.cant_send(s, e);
+                    break;
+                }
+                tries += 1;
+                pace.sleep_us(300);
+            }
         }
         s.last_sent.store(now_us(), Relaxed);
         if let Some(t) = s.ticker.get() {
             t.unpark();
+        }
+    }
+}
+
+impl Host {
+    /// A firewall, or a permission that wasn't given, can keep the picture in
+    /// while everything else works. The user should know, but once is enough.
+    fn cant_send(&self, s: &Session, e: std::io::Error) {
+        use std::io::ErrorKind::{HostUnreachable, NetworkUnreachable, PermissionDenied};
+        if matches!(e.kind(), HostUnreachable | NetworkUnreachable | PermissionDenied) && !s.told.swap(true, Relaxed) {
+            log!("sending fails: {e}");
+            self.update(|st| st.problem = Some(format!("The picture can't be sent to the other PC ({e}).{}", os::NETWORK_HINT)));
         }
     }
 }

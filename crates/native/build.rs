@@ -1,12 +1,34 @@
-//! Compiles the C parts. FFmpeg is found through PKG_CONFIG_PATH; see
-//! installer/linux/build-ffmpeg.sh for the small build that gets shipped.
+//! Compiles the parts that aren't Rust.
 fn main() {
     println!("cargo:rerun-if-changed=src");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
-        return;
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux") => linux(),
+        // Apple's headers are only on a Mac. Elsewhere there is nothing to
+        // compile, which still lets `cargo check` look at the Rust code.
+        Ok("macos") if cfg!(target_os = "macos") => mac(),
+        _ => {}
     }
+}
+
+fn mac() {
     let mut build = cc::Build::new();
-    build.files(["src/media.c", "src/render.c", "src/paint.c"]).warnings(true).flag("-Wno-unused-parameter");
+    build.files(["app", "input", "paint", "screen", "sys", "video", "viewer"].map(|f| format!("src/mac/{f}.m")));
+    build.flag("-fobjc-arc").warnings(true).flag("-Wno-unused-parameter").flag("-Wno-deprecated-declarations");
+    build.compile("swiftscreen_native");
+    for f in [
+        "AppKit", "ApplicationServices", "Carbon", "CoreMedia", "CoreText", "CoreVideo", "Foundation", "IOKit", "Metal", "QuartzCore",
+        "ScreenCaptureKit", "SystemConfiguration", "VideoToolbox",
+    ] {
+        println!("cargo:rustc-link-lib=framework={f}");
+    }
+    println!("cargo:rustc-link-lib=objc");
+}
+
+/// FFmpeg is found through PKG_CONFIG_PATH; see installer/linux/build-ffmpeg.sh
+/// for the small build that gets shipped.
+fn linux() {
+    let mut build = cc::Build::new();
+    build.files(["src/linux/media.c", "src/linux/render.c", "src/linux/paint.c"]).warnings(true).flag("-Wno-unused-parameter");
     // The pixel conversion relies on the compiler vectorizing it.
     build.opt_level(3);
     let mut found = vec![];

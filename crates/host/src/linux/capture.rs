@@ -1,5 +1,6 @@
 //! Copies what changed on one monitor, told by the X server's damage reports.
 //! The cursor comes separately so that moving it never costs an encoded frame.
+use crate::stream::{Pointer, Update};
 use std::time::{Duration, Instant};
 use swiftscreen_core::geom::Rect;
 use swiftscreen_core::log;
@@ -62,29 +63,17 @@ impl Drop for Shared {
     }
 }
 
-pub struct Pointer {
-    pub x: i32,
-    pub y: i32,
-    pub visible: bool,
-}
-
-#[derive(Default)]
-pub struct Update {
-    /// The picture changed; when it was copied.
-    pub frame: Option<u64>,
-    pub pointer: Option<Pointer>,
-    pub shape: Option<Control>,
-}
-
 pub struct Capture {
     x: X,
     device: String,
+    /// The monitor's place on the desktop.
     pub rect: Rect,
+    /// How often it may change at most.
     pub hz: u32,
     /// Even width and height of the picture.
     pub size: (u32, u32),
     /// The current picture.
-    pub nv12: Vec<u8>,
+    nv12: Vec<u8>,
     shared: Option<Shared>,
     damage: damage::Damage,
     region: xfixes::Region,
@@ -104,7 +93,10 @@ pub struct Capture {
 const LOOK: Duration = Duration::from_millis(500);
 
 impl Capture {
-    pub fn open(device: &str) -> Res<Self> {
+    /// The X server reports changes whenever they happen.
+    pub const KEEPS_TIME: bool = false;
+
+    pub fn open(device: &str, want: (u32, u32, u32), is_virtual: bool) -> Res<Self> {
         let x = X::open()?;
         let m = x.monitors()?.into_iter().find(|m| m.name == device).ok_or_else(|| format!("{device} isn't there"))?;
         let s = x.info();
@@ -129,7 +121,9 @@ impl Capture {
         Ok(Self {
             device: device.into(),
             rect: Rect { left: m.x, top: m.y, right: m.x + m.width as i32, bottom: m.y + m.height as i32 },
-            hz: m.hz,
+            // Programs may draw a virtual screen faster than its nominal rate,
+            // because nothing real is waiting for a refresh.
+            hz: if is_virtual || m.hz == 0 { want.2 } else { m.hz.min(want.2) },
             size,
             nv12: vec![0; size.0 as usize * size.1 as usize * 3 / 2],
             shared,
@@ -146,6 +140,10 @@ impl Capture {
             blind: false,
             x,
         })
+    }
+
+    pub fn picture(&self) -> &[u8] {
+        &self.nv12
     }
 
     /// Copies part of the monitor into the picture. Positions are even.

@@ -2,9 +2,10 @@
 mod capture;
 mod encoder;
 mod inject;
-mod stream;
 mod vdd;
 
+pub use capture::Capture;
+pub use encoder::Encoder;
 pub use inject::Injector;
 use std::process::{Command, Stdio};
 use swiftscreen_core::os::x::{KeepAwake, X};
@@ -12,6 +13,8 @@ use swiftscreen_core::os::wake;
 pub use vdd::VirtualDisplay;
 
 pub const AUTOSTART: &str = "Start when I sign in";
+/// Added to the message when nothing can be sent.
+pub const NETWORK_HINT: &str = "";
 
 pub struct Monitor {
     pub device: String,
@@ -33,6 +36,14 @@ pub fn install_driver(_: isize) -> Result<(), String> {
 }
 pub fn open_driver_page() {}
 pub fn add_mode(_: (u32, u32, u32)) {}
+
+/// The system leaves nothing for the user to allow first.
+pub fn advice(_: bool) -> Option<crate::Advice> {
+    None
+}
+pub fn ready() -> Result<(), String> {
+    Ok(())
+}
 
 pub fn start() -> Result<(), String> {
     wake::quit_on_signals();

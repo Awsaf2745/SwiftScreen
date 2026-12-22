@@ -1,9 +1,9 @@
 //! One running copy per user, and starting when the user signs in.
-use super::{sys::autostart_dir, wake};
 use crate::config::Config;
+use crate::os::{autostart, wake};
 use crate::util::{arg, flag};
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -20,14 +20,9 @@ pub fn id(app: &str) -> String {
 
 /// Where running copies listen. Only this user may enter the folder.
 fn socket(app: &str) -> Option<PathBuf> {
-    let me = unsafe { libc::getuid() };
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir()).unwrap_or_else(|| {
-        let d = std::env::temp_dir().join(format!("swiftscreen-{me}"));
-        _ = std::fs::DirBuilder::new().mode(0o700).create(&d);
-        d
-    });
+    let dir = autostart::private_dir()?;
     let m = std::fs::symlink_metadata(&dir).ok()?;
-    if !m.is_dir() || m.uid() != me || m.mode() & 0o077 != 0 {
+    if !m.is_dir() || m.uid() != unsafe { libc::getuid() } || m.mode() & 0o077 != 0 {
         return None;
     }
     Some(dir.join(format!("{}{}.sock", id(app), if testing() { "-test" } else { "" })))
@@ -72,33 +67,11 @@ pub fn claim(app: &str) -> bool {
     true
 }
 
-fn entry(app: &str) -> Option<PathBuf> {
-    autostart_dir().map(|d| d.join(format!("{}.desktop", id(app))))
-}
-
-/// The command to start this app, preferring the installed one.
-fn program(app: &str) -> PathBuf {
-    let installed = Path::new("/usr/bin").join(id(app));
-    let me = std::env::current_exe().unwrap_or_default();
-    if installed.canonicalize().is_ok_and(|p| p == me) { installed } else { me }
-}
-
-fn text(app: &str, program: &Path) -> String {
-    let p = program.display().to_string();
-    // The Exec key has its own quoting rules on top of the file's.
-    let quoted: String = p.chars().flat_map(|c| if "\"`$\\".contains(c) { vec!['\\', '\\', c] } else { vec![c] }).collect();
-    format!(
-        "[Desktop Entry]\nType=Application\nName={app}\nExec=\"{}\" --tray\nTryExec={p}\nIcon={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
-        quoted.replace('%', "%%"),
-        id(app)
-    )
-}
-
 fn register(app: &str, on: bool) {
-    let Some(path) = entry(app) else { return };
+    let Some(path) = autostart::entry(app) else { return };
     if on {
         _ = std::fs::create_dir_all(path.parent().unwrap());
-        _ = std::fs::write(path, text(app, &program(app)));
+        _ = std::fs::write(path, autostart::text(app, &autostart::program(app)));
     } else {
         _ = std::fs::remove_file(path);
     }
@@ -119,30 +92,16 @@ pub fn set(app: &str, config: &mut Config, on: bool) {
 
 /// Call at launch. Registers this copy the first time, or if the registered one
 /// has been deleted or moved. If the entry is gone, or was switched off in the
-/// desktop's own startup settings, that choice is kept.
+/// system's own startup settings, that choice is kept.
 pub fn refresh(app: &str, config: &mut Config) {
     if testing() || !enabled(config) {
         return;
     }
-    let old = entry(app).and_then(|p| std::fs::read_to_string(p).ok());
+    let old = autostart::entry(app).and_then(|p| std::fs::read_to_string(p).ok());
     match old {
         None if config.number("registered", 0) != 0 => config.set("autostart", 0),
         None => set(app, config, true),
-        Some(t) => {
-            let target = t.lines().find_map(|l| l.strip_prefix("TryExec=")).unwrap_or_default();
-            if !Path::new(target).exists() {
-                set(app, config, true);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn autostart_entry() {
-        let t = super::text("SwiftScreen Host", std::path::Path::new("/opt/a b/$x"));
-        assert!(t.contains("Exec=\"/opt/a b/\\\\$x\" --tray\n"), "{t}");
-        assert!(t.contains("TryExec=/opt/a b/$x\n") && t.contains("Icon=swiftscreen-host\n"));
+        Some(t) if !Path::new(&autostart::target(&t)).exists() => set(app, config, true),
+        Some(_) => {}
     }
 }

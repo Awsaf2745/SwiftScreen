@@ -21,6 +21,8 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, SW_HIDE, SW_SHOWNORMAL};
 
 pub const AUTOSTART: &str = "Start with Windows";
+/// Added to the message when nothing can be sent.
+pub const NETWORK_HINT: &str = "";
 const DRIVER_PAGE: &str = "https://support.parsec.app/hc/en-us/sections/32361161093780-Virtual-Display-Driver-VDD";
 
 pub fn start() -> Result<(), String> {
@@ -67,6 +69,14 @@ fn open(verb: &str, file: &str, args: &str) {
 
 pub fn open_driver_page() {
     open("open", DRIVER_PAGE, "");
+}
+
+/// The system leaves nothing for the user to allow first.
+pub fn advice(_: bool) -> Option<crate::Advice> {
+    None
+}
+pub fn ready() -> std::result::Result<(), String> {
+    Ok(())
 }
 
 /// Starts this program again as administrator to add a display mode.

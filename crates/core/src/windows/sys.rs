@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
-use windows::Win32::Networking::WinSock::{setsockopt, SOCKET, SOL_SOCKET, SO_RCVBUF, SO_SNDBUF};
+use windows::Win32::Networking::WinSock::{setsockopt, SOCKET, SOL_SOCKET, SO_RCVBUF, SO_SNDBUF, WSAENOBUFS};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::*;
 
@@ -155,6 +155,14 @@ pub fn tune_udp(s: &UdpSocket) {
         unsafe { setsockopt(SOCKET(s.as_raw_socket() as usize), SOL_SOCKET, opt, Some(&size)) };
     }
 }
+
+/// Whether sending failed only because the adapter has too much waiting already.
+pub fn queue_full(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(WSAENOBUFS.0)
+}
+
+/// Being bound to an adapter's address is enough here to send through it.
+pub fn stay_on(_: &UdpSocket, _: Ipv4Addr) {}
 
 /// This PC's IPv4 addresses, most useful first: real Ethernet and Wi-Fi
 /// adapters with a router behind them, then VPNs and virtual switches.

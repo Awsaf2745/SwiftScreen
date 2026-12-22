@@ -16,6 +16,8 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 pub const AUTOSTART: &str = "Start with Windows";
+/// Added to the message when the host can't be reached.
+pub const NETWORK_HINT: &str = "";
 
 pub fn start() {
     unsafe {

@@ -166,7 +166,9 @@ pub fn even(want: u32, have: u32) -> bool {
 /// Lower is better: size first, then refresh rate. An exact multiple beats a
 /// nearer rate, because 240 to 120 is smooth while 144 to 120 stutters.
 fn mismatch(want: (u32, u32, u32), have: (u32, u32, u32)) -> u64 {
-    let size = want.0.abs_diff(have.0) as u64 + want.1.abs_diff(have.1) as u64;
+    let (w, h) = (have.0 as f64 / want.0 as f64, have.1 as f64 / want.1 as f64);
+    // Black bars are worse than a picture that is made a little larger or smaller.
+    let size = ((1.0 - w.min(h) / w.max(h)) * 4.0 + w.max(h).ln().abs()) * 1e6;
     let gap = want.2.abs_diff(have.2) as u64;
     let hz = match () {
         _ if gap <= 1 => gap,
@@ -174,7 +176,7 @@ fn mismatch(want: (u32, u32, u32), have: (u32, u32, u32)) -> u64 {
         _ if have.2 > want.2 => 1_000 + gap,
         _ => 2_000 + gap,
     };
-    size * 100_000 + hz
+    size as u64 * 100_000 + hz
 }
 
 fn set_mode(device: &str, w: u32, h: u32, hz: u32) -> Option<(u32, u32, u32)> {
@@ -267,5 +269,15 @@ mod tests {
         assert_eq!(pick(&[(1920, 1080, 60), (1920, 1080, 144), (1920, 1080, 240)]).2, 240);
         assert_eq!(pick(&[(1920, 1080, 60), (1920, 1080, 144)]).2, 144);
         assert_eq!(pick(&[(1920, 1080, 60), (1280, 720, 120)]), (1920, 1080, 60));
+    }
+
+    #[test]
+    fn prefers_the_right_shape() {
+        let all = [(3840, 2160), (3240, 2160), (3200, 1800), (3000, 2000), (2880, 1800), (2560, 1600), (2560, 1440), (1920, 1200), (1920, 1080), (1366, 768)];
+        let pick = |w, h| all.into_iter().min_by_key(|m| mismatch((w, h, 60), (m.0, m.1, 60))).unwrap();
+        assert_eq!(pick(3024, 1890), (2880, 1800)); // a MacBook, below the camera
+        assert_eq!(pick(3420, 2148), (2880, 1800));
+        assert_eq!(pick(2560, 1440), (2560, 1440));
+        assert_eq!(pick(1360, 768), (1366, 768));
     }
 }

@@ -5,6 +5,11 @@ mod os;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod os;
+/// On a Mac, `installer/mac/try.swift` does this.
+#[cfg(target_os = "macos")]
+mod os {
+    pub fn main() {}
+}
 
 #[allow(clippy::let_unit_value)]
 fn main() {

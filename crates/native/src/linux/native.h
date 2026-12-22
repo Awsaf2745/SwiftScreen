@@ -1,7 +1,6 @@
 /* The flat interface between SwiftScreen's Rust code and the C libraries. */
 #pragma once
-#include <stddef.h>
-#include <stdint.h>
+#include "../paint.h"
 
 /* ---- media.c ---- */
 typedef struct ss_enc ss_enc;
@@ -55,18 +54,6 @@ const char *ss_gl_about(const ss_gl *g);
 int ss_gl_mistrust(ss_gl *g, const ss_frame *right, const ss_frame *shown);
 void ss_gl_close(ss_gl *g);
 
-/* ---- paint.c ---- */
-typedef struct ss_paint ss_paint;
-ss_paint *ss_paint_new(int w, int h, double scale);
-void ss_paint_clear(ss_paint *p, uint32_t rgb);
-void ss_paint_fill(ss_paint *p, double x, double y, double w, double h, double radius, uint32_t rgb);
-void ss_paint_stroke(ss_paint *p, double x, double y, double w, double h, double radius, uint32_t rgb, double line);
-void ss_paint_text(ss_paint *p, const char *s, int len, double x, double y, double wrap, double size, int bold, uint32_t rgb, int draw,
-                   double *w, double *h);
-const uint8_t *ss_paint_data(ss_paint *p, int *stride);
-void ss_paint_free(ss_paint *p);
-/* A line of white text on a dark plate. Free the result with ss_image_free. */
-uint8_t *ss_text_image(const char *s, int len, double px, int max_w, int *w, int *h);
+/* ---- paint.c, besides paint.h ---- */
 /* A PNG scaled to size x size, premultiplied BGRA. */
 uint8_t *ss_icon(const uint8_t *png, size_t len, int size);
-void ss_image_free(uint8_t *p);

@@ -2,12 +2,17 @@
 #[cfg(target_os = "linux")]
 #[path = "linux/mod.rs"]
 mod os;
+#[cfg(target_os = "macos")]
+#[path = "macos/mod.rs"]
+mod os;
 #[cfg(windows)]
 #[path = "windows/mod.rs"]
 mod os;
 #[cfg(test)]
 mod sample;
 mod server;
+#[cfg(unix)]
+mod stream;
 
 use server::Host;
 use std::sync::atomic::Ordering::Relaxed;
@@ -19,6 +24,13 @@ use swiftscreen_core::util::{arg, flag, log_path, show_file, start_log};
 use swiftscreen_core::{discovery, log, startup, PORT};
 
 const NAME: &str = "SwiftScreen Host";
+
+/// Something the user has to do once, before everything works.
+pub struct Advice {
+    pub text: &'static str,
+    pub button: &'static str,
+    pub act: fn(),
+}
 
 /// The virtual display driver.
 #[derive(Clone, PartialEq)]
@@ -111,7 +123,14 @@ impl HostApp {
             *self.host.source.lock().unwrap() = pick.checked_sub(1).map(|i| self.monitors[i].device.clone());
         }
         let driver = self.driver.lock().unwrap().clone();
-        if pick == 0 && driver != Driver::Ready {
+        if let Some(a) = os::advice(self.host.allow_input.load(Relaxed)) {
+            ui.space(12.0);
+            ui.text(a.text, 12.5, false, WARN);
+            ui.space(8.0);
+            if ui.button(a.button, false) {
+                (a.act)();
+            }
+        } else if pick == 0 && driver != Driver::Ready {
             self.ask_for_driver(ui, driver);
         }
     }
@@ -166,7 +185,7 @@ impl App for HostApp {
             return None;
         }
         c.set("told", 1);
-        Some("Still running here, so your other PC can connect. Right-click the icon to quit.".into())
+        Some(format!("Still running here, so your other PC can connect. {}", ui::TRAY_HINT))
     }
 
     fn ui(&mut self, ui: &mut Ui) {

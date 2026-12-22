@@ -4,6 +4,17 @@ name: Linux
 on:
   push:
     branches: [linux]
+    paths-ignore:
+      - "**/*.md"
+      - "crates/**/mac/**"
+      - "crates/**/macos/**"
+      - "crates/**/windows/**"
+      - "crates/native/src/mac.rs"
+      - "installer/mac/**"
+      - "installer/*"
+      - "assets/*-mac.png"
+      - ".github/workflows/mac.yml"
+      - ".github/workflows/windows.yml"
   workflow_dispatch:
 permissions:
   contents: read
@@ -102,7 +113,11 @@ jobs:
         run: |
           apt-get update -q >/dev/null
           apt-get install -qy --no-install-recommends ./dist/*.deb xvfb xdotool x11-utils imagemagick dbus dbus-x11 \
-            libgl1-mesa-dri libegl-mesa0 openbox muffin cinnamon-desktop-data cinnamon-settings-daemon xfwm4 marco mate-settings-daemon-common mutter >/dev/null
+            libgl1-mesa-dri libegl-mesa0 openbox muffin cinnamon-desktop-data cinnamon-settings-daemon xfwm4 marco mate-settings-daemon-common mutter \
+            libglib2.0-bin >/dev/null
+          # Some versions of muffin want settings that come with all of Cinnamon.
+          cd "$(mktemp -d)"; apt-get download -q cinnamon-common 2>/dev/null; dpkg -x cinnamon-common_*.deb .
+          cp -n usr/share/glib-2.0/schemas/*.xml /usr/share/glib-2.0/schemas/; glib-compile-schemas /usr/share/glib-2.0/schemas
       - name: Show a picture on common desktops
         run: bash installer/linux/test-desktops.sh /usr/bin/swiftscreen-host /usr/bin/swiftscreen-client "$PWD/results" openbox muffin xfwm4 marco mutter
       - name: Name the results

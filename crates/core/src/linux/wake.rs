@@ -1,12 +1,9 @@
 //! One process-wide way to interrupt whichever window loop is waiting.
+pub use crate::unix::wake::*;
 use std::os::fd::RawFd;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::OnceLock;
 
 static FD: OnceLock<RawFd> = OnceLock::new();
-static TICK: AtomicBool = AtomicBool::new(false);
-static SHOW: AtomicBool = AtomicBool::new(false);
-static QUIT: AtomicBool = AtomicBool::new(false);
 
 pub fn fd() -> RawFd {
     *FD.get_or_init(|| unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) })
@@ -22,29 +19,6 @@ pub fn ring() {
 pub fn drain() {
     let mut n = 0u64;
     unsafe { libc::read(fd(), &mut n as *mut u64 as *mut _, 8) };
-}
-
-pub fn tick() {
-    TICK.store(true, SeqCst);
-    ring();
-}
-pub fn show() {
-    SHOW.store(true, SeqCst);
-    ring();
-}
-pub fn quit() {
-    QUIT.store(true, SeqCst);
-    ring();
-}
-pub fn take_tick() -> bool {
-    TICK.swap(false, SeqCst)
-}
-pub fn take_show() -> bool {
-    SHOW.swap(false, SeqCst)
-}
-/// Stays set: once asked to quit, every later window should close as well.
-pub fn quitting() -> bool {
-    QUIT.load(SeqCst)
 }
 
 /// Waits for a file descriptor or a ring, whichever comes first.

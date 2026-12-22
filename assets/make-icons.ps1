@@ -1,4 +1,5 @@
-# Draws host.ico and client.ico. Usage: powershell -File assets\make-icons.ps1 [-Preview file.png]
+# Draws host.ico and client.ico, the .png files for Linux, and the larger ones
+# for macOS. Usage: powershell -File assets\make-icons.ps1 [-Preview file.png]
 param([string]$Preview)
 Add-Type -AssemblyName System.Drawing
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -50,6 +51,11 @@ foreach ($kind in 'host', 'client') {
     }
     foreach ($im in $images) { $w.Write([byte[]]$im) }
     [IO.File]::WriteAllBytes((Join-Path $here "$kind.ico"), $f.ToArray())
+    [IO.File]::WriteAllBytes((Join-Path $here "$kind.png"), $images[-1])
+    # macOS wants room around the plate.
+    $large = New-Object Drawing.Bitmap 1024, 1024, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [Drawing.Graphics]::FromImage($large); $g.DrawImageUnscaled((Draw 824 ($kind -eq 'host')), 100, 100); $g.Dispose()
+    [IO.File]::WriteAllBytes((Join-Path $here "$kind-mac.png"), (Png $large))
 }
 if ($Preview) {
     $p = New-Object Drawing.Bitmap 760, 420; $g = [Drawing.Graphics]::FromImage($p)

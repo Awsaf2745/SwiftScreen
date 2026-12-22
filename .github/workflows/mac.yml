@@ -1,0 +1,101 @@
+# Builds, tests and packages the Mac apps. The .pkg files are attached to each
+# run as "mac-installers".
+name: Mac
+on:
+  push:
+    branches: [linux]
+    paths-ignore:
+      - "**/*.md"
+      - "crates/**/linux/**"
+      - "crates/**/windows/**"
+      - "crates/connector/**"
+      - "crates/native/src/linux.rs"
+      - "installer/linux/**"
+      - "installer/*"
+      - ".github/workflows/linux.yml"
+      - ".github/workflows/windows.yml"
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look around
+        run: |
+          sw_vers; sysctl -n hw.model machdep.cpu.brand_string hw.ncpu; xcodebuild -version; clang --version | head -1; rustc --version; csrutil status
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access" || true
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-mac-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: cargo-mac-
+      # On its own first, to see all mistakes at once.
+      - name: Check the Objective-C and Swift
+        run: |
+          for f in crates/native/src/mac/*.m; do
+            clang -fsyntax-only -ferror-limit=0 -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations -mmacosx-version-min=12.3 "$f" || bad=1
+          done
+          swiftc -O installer/mac/try.swift -o try || bad=1
+          exit ${bad:-0}
+      - name: Check
+        run: cargo clippy --workspace --all-targets --locked --keep-going
+      - name: Unit tests
+        run: SWIFTSCREEN_SAMPLE=$PWD/mac-sample.bin cargo test --workspace --locked --no-fail-fast -- --nocapture --test-threads 1
+      - name: Build
+        if: success() || failure()
+        run: cargo build --release --locked -p swiftscreen-host -p swiftscreen-client --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-mac-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+      - name: Play input
+        if: success() || failure()
+        run: cargo run --locked -p swiftscreen-core --example echo
+      - name: Pack
+        if: success() || failure()
+        run: bash installer/mac/build-pkg.sh
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: mac-installers
+          path: dist/*.pkg
+      - name: Install
+        if: success() || failure()
+        run: |
+          mkdir -p results
+          for k in Host Client; do
+            pkgutil --payload-files dist/SwiftScreen-$k-*.pkg
+            time sudo installer -pkg dist/SwiftScreen-$k-*.pkg -target /
+            app="/Applications/SwiftScreen $k.app"; exe=swiftscreen-$(echo $k | tr HC hc)
+            lipo -archs "$app/Contents/MacOS/$exe"; codesign --verify --strict -v "$app"; vtool -show-build "$app/Contents/MacOS/$exe" | grep -E 'minos|sdk'
+            otool -L "$app/Contents/MacOS/$exe" | grep -v -E '/System/Library|/usr/lib|:$' && exit 1
+            sleep 6; screencapture -x -D1 results/installed-$k.png
+            pgrep -fl "MacOS/$exe" || bad=1
+            "$app/Contents/MacOS/$exe" --quit; sleep 1
+            if pgrep -f "MacOS/$exe"; then bad=1; fi
+            cat ~/Library/Application\ Support/SwiftScreen/$(echo $k | tr HC hc).log || true; ls ~/Library/LaunchAgents
+          done
+          exit ${bad:-0}
+      - name: Run host and client together
+        if: success() || failure()
+        run: bash installer/mac/test.sh "$PWD/try" "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-results
+          path: |
+            mac-sample.bin
+            results/*.png
+            results/*.log
+            results/*.txt

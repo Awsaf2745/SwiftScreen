@@ -6,3 +6,7 @@ rustflags = [
   # folder the app was copied to (game mods and cracks ship these) gets loaded.
   "-C", "link-arg=/DEPENDENTLOADFLAG:0x800",
 ]
+
+[env]
+# The oldest macOS that has all we use.
+MACOSX_DEPLOYMENT_TARGET = "12.3"

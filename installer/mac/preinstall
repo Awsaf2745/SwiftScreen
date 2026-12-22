@@ -1,0 +1,8 @@
+#!/bin/bash
+# A copy that is running has to go, or the new one would leave it at that.
+app="/Applications/@NAME@.app/Contents/MacOS/@EXE@"
+user=$(stat -f %Su /dev/console)
+if [ -x "$app" ] && [ "$user" != root ]; then
+    launchctl asuser "$(id -u "$user")" sudo -u "$user" "$app" --quit
+fi
+exit 0

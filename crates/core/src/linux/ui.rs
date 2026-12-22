@@ -3,7 +3,7 @@ use super::native::{self, Canvas};
 use super::wake;
 use super::x::{key, sym_char, Keyboard, Res, X};
 use crate::log;
-use crate::ui::{frame, App, Exit, Focus, Input, Options, Outcome, Paint, Rect, BG, LINE, PANEL, TEXT};
+use crate::ui::{frame, App, Exit, Focus, Input, Options, Outcome, BG, LINE, PANEL, TEXT};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
@@ -14,6 +14,9 @@ use x11rb::protocol::Event;
 use x11rb::wrapper::ConnectionExt as _;
 
 pub type WindowId = Window;
+
+/// How to get at the app once its window is closed.
+pub const TRAY_HINT: &str = "Right-click the icon to quit.";
 
 /// As a number, which any thread may hold.
 pub fn raw(w: WindowId) -> isize {
@@ -41,21 +44,6 @@ pub fn icon_png(app: &str) -> &'static [u8] {
 /// Pasted text arrives as an event instead, so there is never any here.
 pub(crate) fn clipboard(_: WindowId) -> String {
     String::new()
-}
-
-impl Paint for Canvas {
-    fn fill(&mut self, r: Rect, radius: f32, c: u32) {
-        Canvas::fill(self, r, radius, c);
-    }
-    fn stroke(&mut self, r: Rect, radius: f32, c: u32, w: f32) {
-        Canvas::stroke(self, r, radius, c, w);
-    }
-    fn text(&mut self, s: &str, at: (f32, f32), w: f32, size: f32, bold: bool, c: u32) -> (f32, f32) {
-        Canvas::text(self, s, Some(at), w, size, bold, c)
-    }
-    fn measure(&mut self, s: &str, size: f32, bold: bool) -> (f32, f32) {
-        Canvas::text(self, s, None, 0.0, size, bold, 0)
-    }
 }
 
 /// The icon in the panel, through the X11 system tray protocol.
@@ -96,7 +84,7 @@ impl Tray {
         }
         c.create_window(depth, window, x.root, 0, 0, 24, 24, 0, WindowClass::INPUT_OUTPUT, visual, &aux)?.check()?;
         c.change_property32(PropMode::REPLACE, window, x.atoms._XEMBED_INFO, x.atoms._XEMBED_INFO, &[0, 1])?;
-        x.describe(window, title, &super::startup::id(title), icon)?;
+        x.describe(window, title, &crate::startup::id(title), icon)?;
         c.change_window_attributes(owner, &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY))?;
         let e = ClientMessageEvent::new(32, owner, x.atoms._NET_SYSTEM_TRAY_OPCODE, [0, 0, window, 0, 0]);
         c.send_event(false, owner, EventMask::NO_EVENT, e)?;
@@ -207,7 +195,7 @@ impl Menu {
 /// Shows a desktop notification where the usual tool for it is installed.
 fn notify(title: &str, text: &str) {
     let r = Command::new("notify-send")
-        .args(["-a", title, "-i", &super::startup::id(title), title, text])
+        .args(["-a", title, "-i", &crate::startup::id(title), title, text])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -510,7 +498,7 @@ pub fn run(o: Options, app: &mut dyn App) -> Res<Outcome> {
     let aux = CreateWindowAux::new().background_pixel(BG).event_mask(mask).cursor(cursors[0]);
     c.create_window(0, window, x.root, at.0 as i16, at.1 as i16, pixels.0 as u16, pixels.1 as u16, 0, WindowClass::INPUT_OUTPUT, 0, &aux)?;
     let icon = icon_png(o.title);
-    x.describe(window, o.title, &super::startup::id(o.title), icon)?;
+    x.describe(window, o.title, &crate::startup::id(o.title), icon)?;
     let mut hints = WmSizeHints::new();
     hints.min_size = Some((pixels.0 as i32, pixels.1 as i32));
     hints.max_size = hints.min_size;

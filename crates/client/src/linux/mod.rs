@@ -1,13 +1,19 @@
 //! The client's Linux half: FFmpeg decoding, an OpenGL viewer on X11.
 mod decoder;
-mod stream;
+mod surface;
+mod view;
 
-pub use decoder::{Decoder, Picture};
-pub use stream::run;
+pub use crate::player::Picture;
+pub use decoder::Decoder;
+pub use surface::Surface;
 use swiftscreen_core::os::{wake, x::X};
 use swiftscreen_core::ui::WindowId;
+pub use view::run;
 
 pub const AUTOSTART: &str = "Start when I sign in";
+pub const HINT: &str = "F11: window or full screen     Ctrl+Alt+S: statistics     Ctrl+Alt+Q: disconnect";
+/// Added to the message when the host can't be reached.
+pub const NETWORK_HINT: &str = "";
 
 /// Decoders find the graphics card by themselves here.
 #[derive(Clone)]

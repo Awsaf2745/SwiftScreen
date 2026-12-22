@@ -1,11 +1,9 @@
 [package]
 name = "swiftscreen-native"
-description = "SwiftScreen's thin layer over FFmpeg, EGL and Cairo on Linux"
+description = "SwiftScreen's thin layer over FFmpeg, EGL and Cairo on Linux, and over Apple's frameworks on the Mac"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
 
 [build-dependencies]
 cc = "1"
