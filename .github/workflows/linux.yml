@@ -122,10 +122,12 @@ jobs:
         run: bash installer/linux/test-screen.sh /usr/bin/swiftscreen-host /usr/bin/swiftscreen-client /usr/local/bin/swiftscreen-motion "$PWD/results-screen"
       - name: Remove the packages while they run
         run: |
-          Xvfb :75 >/dev/null 2>&1 & sleep 2
+          Xvfb :75 >/dev/null 2>&1 &
+          for _ in {1..80}; do [ -S /tmp/.X11-unix/X75 ] && break; sleep 0.25; done
           export DISPLAY=:75
-          (cd /; swiftscreen-host --tray & swiftscreen-client --tray &) >/dev/null 2>&1; sleep 2
-          [ "$(pgrep -fc "^swiftscreen-")" = 2 ]
+          for k in host client; do swiftscreen-$k --tray --log /tmp/$k.log >/tmp/$k.out 2>&1 & done
+          sleep 4
+          if [ "$(pgrep -fc "^swiftscreen-")" != 2 ]; then ps ax; tail -n 20 /tmp/{host,client}.{log,out}; exit 1; fi
           apt-get purge -qy swiftscreen-host swiftscreen-client >/dev/null
           if ls -d /usr/lib/swiftscreen-* /usr/bin/swiftscreen-{host,client} 2>/dev/null; then exit 1; fi
           sleep 1; if pgrep -fa "^swiftscreen-"; then exit 1; fi
