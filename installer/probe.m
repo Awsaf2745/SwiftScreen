@@ -61,18 +61,9 @@ static NSString *state(CGDirectDisplayID mine) {
     return t;
 }
 
-int main(int argc, char **argv) {
+static CGVirtualDisplay *made;
+static CGDirectDisplayID make(int w, int h) {
     @autoreleasepool {
-        setvbuf(stdout, NULL, _IOLBF, 0);
-        if (argc == 2) { // another process looks at it
-            printf("  seen from outside:\n%s\n", state(0).UTF8String);
-            return 0;
-        }
-        int v[9] = {0};
-        for (int i = 1; i < argc && i < 9; i++) v[i] = atoi(argv[i]);
-        int w = v[1], h = v[2], hz = v[3], dense = v[4], serial = v[5], mw = v[6], mh = v[7];
-        double ppi = v[8] ? v[8] : dense ? 220 : 110;
-        NSDate *start = NSDate.date;
         CGVirtualDisplayDescriptor *d = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
         d.queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
         d.name = @"Probe";
@@ -80,40 +71,88 @@ int main(int argc, char **argv) {
         d.redPrimary = CGPointMake(0.6797, 0.3203);
         d.greenPrimary = CGPointMake(0.2559, 0.6983);
         d.bluePrimary = CGPointMake(0.1494, 0.0557);
-        d.maxPixelsWide = (unsigned)(mw ? mw : w);
-        d.maxPixelsHigh = (unsigned)(mh ? mh : h);
-        d.sizeInMillimeters = CGSizeMake(25.4 * w / ppi, 25.4 * h / ppi);
+        d.maxPixelsWide = (unsigned)w;
+        d.maxPixelsHigh = (unsigned)h;
+        d.sizeInMillimeters = CGSizeMake(25.4 * w / 110, 25.4 * h / 110);
         d.vendorID = 0x5353;
         d.productID = 2;
-        unsigned s = serial ? (unsigned)serial : (unsigned)w << 16 | (unsigned)h;
+        unsigned s = (unsigned)w << 16 | (unsigned)h;
         if ([d respondsToSelector:@selector(setSerialNum:)]) d.serialNum = s;
         if ([d respondsToSelector:@selector(setSerialNumber:)]) d.serialNumber = s;
-        d.terminationHandler = ^(id a, id b) { printf("  %.2f terminated\n", -start.timeIntervalSinceNow); };
-        CGVirtualDisplay *x = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d];
+        made = [[NSClassFromString(@"CGVirtualDisplay") alloc] initWithDescriptor:d];
         CGVirtualDisplaySettings *t = [NSClassFromString(@"CGVirtualDisplaySettings") new];
-        t.hiDPI = (unsigned)dense;
-        t.modes = @[ [[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:(unsigned)(dense ? w / 2 : w) height:(unsigned)(dense ? h / 2 : h) refreshRate:hz] ];
-        bool ok = [x applySettings:t];
-        printf("  %.2f display %u, settings taken: %d\n", -start.timeIntervalSinceNow, x.displayID, ok);
-        NSString *last = nil;
-        bool undone = false;
-        while (-start.timeIntervalSinceNow < 3) {
-            NSString *now = state(x.displayID);
-            if (![now isEqualToString:last]) printf("  %.2f\n%s\n", -start.timeIntervalSinceNow, now.UTF8String);
-            last = now;
-            if (!undone && -start.timeIntervalSinceNow > 1.7 && CGDisplayIsInMirrorSet(x.displayID)) {
-                undone = true;
-                CGDisplayConfigRef c;
-                CGError e = CGBeginDisplayConfiguration(&c);
-                CGError f = CGConfigureDisplayMirrorOfDisplay(c, x.displayID, kCGNullDirectDisplay);
-                CGError g = CGCompleteDisplayConfiguration(c, kCGConfigureForSession);
-                printf("  %.2f no mirroring: %d %d %d\n", -start.timeIntervalSinceNow, e, f, g);
-            }
-            usleep(50000);
+        t.modes = @[ [[NSClassFromString(@"CGVirtualDisplayMode") alloc] initWithWidth:(unsigned)w height:(unsigned)h refreshRate:60] ];
+        printf("  made %u: %d\n", made.displayID, [made applySettings:t]);
+        return made.displayID;
+    }
+}
+
+static CGError place(CGDirectDisplayID d, int x, int y) {
+    CGDisplayConfigRef c;
+    CGBeginDisplayConfiguration(&c);
+    CGConfigureDisplayOrigin(c, d, x, y);
+    return CGCompleteDisplayConfiguration(c, kCGConfigurePermanently);
+}
+
+static CGError mode(CGDirectDisplayID d, size_t w, size_t h, bool whole) {
+    NSArray *all = CFBridgingRelease(CGDisplayCopyAllDisplayModes(d, NULL));
+    for (NSObject *x in all) {
+        CGDisplayModeRef k = (__bridge CGDisplayModeRef)x;
+        if (CGDisplayModeGetPixelWidth(k) != w || CGDisplayModeGetPixelHeight(k) != h) continue;
+        if (!whole) return CGDisplaySetDisplayMode(d, k, NULL);
+        CGDisplayConfigRef c;
+        CGBeginDisplayConfiguration(&c);
+        CGConfigureDisplayWithDisplayMode(c, d, k, NULL);
+        return CGCompleteDisplayConfiguration(c, kCGConfigurePermanently);
+    }
+    return -1;
+}
+
+static bool there(CGDirectDisplayID d) {
+    CGDirectDisplayID o[16];
+    uint32_t n = 0;
+    CGGetOnlineDisplayList(16, o, &n);
+    for (uint32_t i = 0; i < n; i++) if (o[i] == d) return true;
+    return false;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        NSString *what = argc > 1 ? @(argv[1]) : @"";
+        CGDirectDisplayID d = argc > 2 ? (CGDirectDisplayID)atoi(argv[2]) : 0;
+        if ([what isEqual:@"list"]) return printf("%s\n", state(0).UTF8String), 0;
+        if ([what isEqual:@"outplace"]) return printf("  outside placed: %d\n", place(d, 100, 1080)), 0;
+        if ([what isEqual:@"outmode"]) return printf("  outside mode: %d\n", mode(d, 1280, 720, true)), 0;
+        if ([what isEqual:@"see"]) return printf("  outside: still there: %d\n", there(d)), 0;
+        if ([what isEqual:@"asked"]) printf("%s\n", state(0).UTF8String);
+        NSArray *old = [what isEqual:@"main"] ? CFBridgingRelease(CGDisplayCopyAllDisplayModes(CGMainDisplayID(), NULL)) : nil;
+        d = make(1920, 1080);
+        for (int i = 0; i < 40 && !CGDisplayIsActive(d); i++) usleep(50000);
+        usleep(500000);
+        if ([what isEqual:@"asked"]) printf("%s\n  pixels wide %zu\n", state(d).UTF8String, CGDisplayPixelsWide(d));
+        if ([what isEqual:@"place"]) printf("  placed: %d\n", place(d, 100, 1080));
+        if ([what isEqual:@"mode"]) printf("  mode: %d\n", mode(d, 1280, 720, false));
+        if ([what isEqual:@"main"]) printf("  %lu modes, main's mode: %d\n", old.count, mode(CGMainDisplayID(), 1024, 768, true));
+        if ([what hasPrefix:@"by"]) {
+            NSTask *t = [NSTask new];
+            t.executableURL = [NSURL fileURLWithPath:@(argv[0])];
+            t.arguments = @[ [what stringByReplacingOccurrencesOfString:@"by" withString:@"out"], [NSString stringWithFormat:@"%u", d] ];
+            [t launchAndReturnError:NULL];
+            [t waitUntilExit];
         }
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, false);
-        NSString *now = state(x.displayID);
-        if (![now isEqualToString:last]) printf("  after a run loop:\n%s\n", now.UTF8String);
+        usleep(700000);
+        NSDate *start = NSDate.date;
+        made = nil;
+        while (there(d) && -start.timeIntervalSinceNow < 3) usleep(20000);
+        printf("  released: %s after %.2f s\n", there(d) ? "STILL THERE" : "gone", -start.timeIntervalSinceNow);
+        if (there(d)) {
+            NSTask *t = [NSTask new];
+            t.executableURL = [NSURL fileURLWithPath:@(argv[0])];
+            t.arguments = @[ @"see", [NSString stringWithFormat:@"%u", d] ];
+            [t launchAndReturnError:NULL];
+            [t waitUntilExit];
+        }
     }
     return 0;
 }

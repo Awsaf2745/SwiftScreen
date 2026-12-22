@@ -14,22 +14,7 @@ jobs:
       - name: Probe
         run: |
           clang -fobjc-arc -mmacosx-version-min=12.3 -Wno-deprecated-declarations -o probe installer/probe.m -framework AppKit
-          ./probe list
-          try() {
-            echo "=== $*"
-            ./probe "$@" & p=$!
-            sleep 1.4; ./probe list; wait $p; sleep 0.7
-          }
-          try 1024 768 60
-          try 1920 1080 60
-          try 1920 1080 60 0 7
-          try 1920 1080 60 0 0 4096 2304
-          try 1280 800 60
-          try 1440 900 60
-          try 1600 900 60
-          try 1920 1200 60
-          try 2560 1440 60
-          try 3840 2160 60 1
-          try 1920 1080 120
-          try 1366 768 60
+          for c in plain asked place mode main byplace bymode plain; do
+            echo "=== $c"; ./probe $c; sleep 1.2
+          done
           ./probe list
