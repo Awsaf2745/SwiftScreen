@@ -43,6 +43,12 @@ pub struct Monitor {
     pub primary: bool,
 }
 
+impl Monitor {
+    pub fn has(&self, (x, y): (i32, i32)) -> bool {
+        x >= self.x && x < self.x + self.width as i32 && y >= self.y && y < self.y + self.height as i32
+    }
+}
+
 pub fn refresh_rate(m: &randr::ModeInfo) -> f64 {
     let mut total = m.htotal as f64 * m.vtotal as f64;
     if m.mode_flags.contains(randr::ModeFlag::DOUBLE_SCAN) {
@@ -99,7 +105,21 @@ impl X {
         Ok(self.c.poll_for_event()?)
     }
 
+    /// Always at least one, and always one of them the main one.
     pub fn monitors(&self) -> Res<Vec<Monitor>> {
+        let mut all = self.listed_monitors().unwrap_or_default();
+        if all.is_empty() {
+            // Some remote desktops don't list any. Theirs is all there is.
+            let g = self.c.get_geometry(self.root)?.reply()?;
+            all.push(Monitor { name: "screen".into(), width: g.width.into(), height: g.height.into(), ..Default::default() });
+        }
+        if !all.iter().any(|m| m.primary) {
+            all[0].primary = true;
+        }
+        Ok(all)
+    }
+
+    fn listed_monitors(&self) -> Res<Vec<Monitor>> {
         let c = &self.c;
         let res = c.randr_get_screen_resources_current(self.root)?.reply()?;
         let mut out = vec![];
@@ -124,13 +144,10 @@ impl X {
                 primary: m.primary,
             });
         }
-        if let (false, Some(f)) = (out.iter().any(|m| m.primary), out.first_mut()) {
-            f.primary = true;
-        }
         Ok(out)
     }
 
-    /// The monitor a visible window is on, or else the main one.
+    /// The monitor a visible window is on, or else the one with the mouse.
     pub fn monitor_of(&self, window: Option<Window>) -> Res<Monitor> {
         let all = self.monitors()?;
         let mut at = None;
@@ -141,8 +158,14 @@ impl X {
                 at = Some((p.dst_x as i32, p.dst_y as i32));
             }
         }
-        let on = |m: &&Monitor| at.is_some_and(|(x, y)| x >= m.x && x < m.x + m.width as i32 && y >= m.y && y < m.y + m.height as i32);
-        all.iter().find(on).or(all.iter().find(|m| m.primary)).cloned().ok_or_else(|| "no monitor".into())
+        let at = match at {
+            Some(p) => p,
+            None => {
+                let p = self.c.query_pointer(self.root)?.reply()?;
+                (p.root_x as i32, p.root_y as i32)
+            }
+        };
+        all.iter().find(|m| m.has(at)).or(all.iter().find(|m| m.primary)).cloned().ok_or_else(|| "no monitor".into())
     }
 
     /// Whether the screen is on. PCs that can't say count as on.

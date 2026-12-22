@@ -6,7 +6,9 @@ mod view;
 pub use crate::player::Picture;
 pub use decoder::Decoder;
 pub use surface::Surface;
-use swiftscreen_core::os::{wake, x::X};
+use std::sync::Mutex;
+use swiftscreen_core::os::wake;
+use swiftscreen_core::os::x::{Monitor, Res, X};
 use swiftscreen_core::ui::WindowId;
 pub use view::run;
 
@@ -32,12 +34,27 @@ pub fn close_window(_: isize) {
     wake::ring();
 }
 
+/// The screen that `screen_mode` last told about.
+static ASKED: Mutex<Option<Monitor>> = Mutex::new(None);
+
 /// Size and refresh rate of the screen the window is on.
 pub fn screen_mode(window: Option<WindowId>) -> (u32, u32, u32) {
-    let m = X::open().and_then(|x| x.monitor_of(window)).unwrap_or_default();
+    let m = X::open().and_then(|x| x.monitor_of(window));
+    *ASKED.lock().unwrap() = m.as_ref().ok().cloned();
+    let m = m.unwrap_or_default();
     match (m.width, m.height, m.hz) {
         (0, ..) | (_, 0, _) => (1920, 1080, 60),
         (w, h, 0) => (w, h, 60),
         (w, h, hz) => (w, h, hz.max(30)),
+    }
+}
+
+/// The screen to show the picture on: the one whose size the host was asked for.
+fn viewer_screen(x: &X) -> Res<Monitor> {
+    let asked = ASKED.lock().unwrap().clone();
+    let there = x.monitors()?;
+    match asked.filter(|m| there.contains(m)) {
+        Some(m) => Ok(m),
+        None => x.monitor_of(None),
     }
 }

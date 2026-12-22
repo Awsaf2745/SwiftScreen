@@ -138,11 +138,7 @@ impl Menu {
     fn open(x: &X, at: (i16, i16), scale: f32) -> Res<Self> {
         let c = &x.c;
         let size = ((ENTRY.0 * scale) as u32, ((ENTRY.1 * 2.0 + 8.0) * scale) as u32);
-        let on = |m: &super::x::Monitor| {
-            let (px, py) = (at.0 as i32, at.1 as i32);
-            px >= m.x && px < m.x + m.width as i32 && py >= m.y && py < m.y + m.height as i32
-        };
-        let m = x.monitors()?.into_iter().find(on).unwrap_or_default();
+        let m = x.monitors()?.into_iter().find(|m| m.has((at.0 as i32, at.1 as i32))).unwrap_or_default();
         let (w, h) = (size.0 as i32, size.1 as i32);
         let left = (at.0 as i32).min(m.x + m.width as i32 - w).max(m.x);
         // Opens upwards from a panel at the bottom.

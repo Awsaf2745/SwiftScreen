@@ -113,7 +113,7 @@ jobs:
         run: |
           apt-get update -q >/dev/null
           apt-get install -qy --no-install-recommends ./dist/*.deb xvfb xdotool x11-utils imagemagick dbus dbus-x11 \
-            libgl1-mesa-dri libegl-mesa0 openbox muffin cinnamon-desktop-data cinnamon-settings-daemon xfwm4 marco mate-settings-daemon-common mutter \
+            libgl1-mesa-dri libegl-mesa0 openbox x11-xserver-utils muffin cinnamon-desktop-data cinnamon-settings-daemon xfwm4 marco mate-settings-daemon-common mutter \
             libglib2.0-bin >/dev/null
           # Some versions of muffin want settings that come with all of Cinnamon.
           cd "$(mktemp -d)"; apt-get download -q cinnamon-common 2>/dev/null; dpkg -x cinnamon-common_*.deb .
