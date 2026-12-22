@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>SwiftScreen</vendor>
+  <!-- Whoever sits at this PC could plug in a monitor, which is all this
+       pretends. So it needs no password, but only works from this screen. -->
+  <action id="org.swiftscreen.connector">
+    <description>Add a virtual second screen</description>
+    <message>SwiftScreen needs permission to add a second screen</message>
+    <icon_name>swiftscreen-host</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/swiftscreen-host/swiftscreen-connector</annotate>
+  </action>
+</policyconfig>

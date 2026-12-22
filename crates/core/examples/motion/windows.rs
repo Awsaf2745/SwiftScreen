@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::{Common::*, *};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-fn main() -> Result<()> {
+pub fn main() -> Result<()> {
     let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(10);
     // Optional second argument: desktop x position, to land on another monitor.
     let x0: i32 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(40);

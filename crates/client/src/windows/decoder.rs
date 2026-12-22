@@ -136,3 +136,68 @@ impl Decoder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Direct3D11::*;
+    use windows::Win32::Media::MediaFoundation::{MFStartup, MFSTARTUP_LITE, MF_VERSION};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+    /// The picture as tightly packed NV12.
+    fn read(gpu: &Gpu, p: &Picture) -> Vec<u8> {
+        unsafe {
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            p.texture.GetDesc(&mut d);
+            (d.ArraySize, d.BindFlags, d.MiscFlags) = (1, 0, 0);
+            (d.Usage, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ.0 as u32);
+            let mut t = None;
+            gpu.device.CreateTexture2D(&d, None, Some(&mut t)).unwrap();
+            let t = t.unwrap();
+            gpu.context.CopySubresourceRegion(&t, 0, 0, 0, 0, &p.texture, p.slice, None);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            gpu.context.Map(&t, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+            let (w, h, pitch) = (p.crop.right as usize, p.crop.bottom as usize, m.RowPitch as usize);
+            let all = std::slice::from_raw_parts(m.pData as *const u8, pitch * d.Height as usize * 3 / 2);
+            let rows = (0..h).chain(d.Height as usize..d.Height as usize + h / 2);
+            rows.flat_map(|y| all[y * pitch..y * pitch + w].to_vec()).collect()
+        }
+    }
+
+    fn play(file: &[u8]) {
+        unsafe {
+            _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+        }
+        crate::sample::check(file, |frames| {
+            let gpu = Gpu::new(None).unwrap();
+            let mut d = Decoder::new(&gpu).unwrap();
+            let (mut last, mut shown) = (None, 0);
+            for (i, f) in frames.iter().enumerate() {
+                d.decode(f, i as u64 * 1000 + 5, |p| {
+                    assert_eq!(p.captured_us, shown * 1000 + 5, "pictures come out in order with their times");
+                    shown += 1;
+                    last = Some(p);
+                })
+                .unwrap();
+                assert_eq!(shown, i as u64 + 1, "every frame must come out at once");
+            }
+            let p = last.unwrap();
+            (p.crop.right as u32, p.crop.bottom as u32, read(&gpu, &p))
+        });
+    }
+
+    /// Both need a graphics card: `cargo test -p swiftscreen-client plays -- --ignored`
+    #[test]
+    #[ignore]
+    fn plays_what_windows_encodes() {
+        play(include_bytes!("../../../../tests/windows-nvenc.bin"));
+    }
+
+    /// Made by the Linux host's test on GitHub's machines.
+    #[test]
+    #[ignore]
+    fn plays_what_linux_encodes() {
+        play(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/linux-cpu.bin")).unwrap());
+    }
+}

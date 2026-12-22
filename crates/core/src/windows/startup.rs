@@ -1,6 +1,6 @@
 //! One running copy per user, and starting with Windows.
 use crate::config::Config;
-use crate::ui::{CLASS, VIEW_CLASS, WM_QUIT_APP, WM_SHOW_APP};
+use super::ui::{CLASS, VIEW_CLASS, WM_QUIT_APP, WM_SHOW_APP};
 use crate::util::{arg, flag, from_wide, wide};
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
@@ -105,7 +105,7 @@ pub fn set(app: &str, config: &mut Config, on: bool) {
 
 /// Call at launch. Registers this copy if none is, if the registered one has
 /// been deleted or moved, or if this is the properly installed one.
-pub fn refresh(app: &str, config: &Config) {
+pub fn refresh(app: &str, config: &mut Config) {
     if testing() || !enabled(config) {
         return;
     }

@@ -1,5 +1,5 @@
 //! Network side of the viewer: connect, receive, request resends, decode.
-use crate::decoder::{Decoder, Picture};
+use crate::os::{self, Decoder, Gpu, Picture};
 use std::collections::VecDeque;
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -8,16 +8,11 @@ use std::thread;
 use std::time::Duration;
 use swiftscreen_core::config::{hex, unhex, Config};
 use swiftscreen_core::crypto::{Opener, Sealer};
-use swiftscreen_core::gfx::Gpu;
 use swiftscreen_core::link::{self, LinkError, LinkReader, LinkWriter};
 use swiftscreen_core::log;
-use swiftscreen_core::util::{boost_thread, computer_name, now_us, Sleeper};
+use swiftscreen_core::util::{boost_thread, computer_name, now_us, Signal, Sleeper};
 use swiftscreen_core::video::{Frame, Reassembler, Request};
 use swiftscreen_core::wire::{Control, Datagram};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::System::Threading::{CreateEventW, SetEvent};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 pub struct Shape {
     pub hot: (i32, i32),
@@ -90,8 +85,9 @@ pub struct Session {
     pub counters: Counters,
     pub report: Mutex<Report>,
     /// Signalled when there is something new to draw.
-    event: isize,
-    pub hwnd: AtomicIsize,
+    pub signal: Signal,
+    /// The viewer window, once there is one.
+    pub window: AtomicIsize,
     frames: Mutex<Reassembler>,
     active: Condvar,
     last_packet: AtomicU64,
@@ -129,7 +125,7 @@ pub fn connect(addr: SocketAddr, pin: Option<&str>, want: (u32, u32, u32), confi
     let udp = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
     link::tune_udp(&udp);
     udp.connect(addr)?;
-    let event = unsafe { CreateEventW(None, false, false, None) }.map_err(|_| LinkError::Protocol("Windows is out of resources."))?;
+    let signal = Signal::new().ok_or(LinkError::Protocol("This PC is out of resources."))?;
     let session = Arc::new(Session {
         writer: link.writer,
         sealer: Sealer::new(&link.keys.udp_to_host),
@@ -144,8 +140,8 @@ pub fn connect(addr: SocketAddr, pin: Option<&str>, want: (u32, u32, u32), confi
         cursor: Default::default(),
         counters: Default::default(),
         report: Default::default(),
-        event: event.0 as isize,
-        hwnd: Default::default(),
+        signal,
+        window: Default::default(),
         frames: Default::default(),
         active: Default::default(),
         last_packet: Default::default(),
@@ -159,12 +155,20 @@ pub fn connect(addr: SocketAddr, pin: Option<&str>, want: (u32, u32, u32), confi
 }
 
 impl Session {
-    pub fn event(&self) -> HANDLE {
-        HANDLE(self.event as _)
+    pub fn redraw(&self) {
+        self.signal.set();
     }
 
-    pub fn redraw(&self) {
-        unsafe { _ = SetEvent(self.event()) };
+    /// Moves the drawn cursor at once when this PC's own mouse is steering.
+    pub fn steer(&self, video: (u32, u32), x: u16, y: u16) {
+        let mut c = self.cursor.lock().unwrap();
+        let hot = c.shape.as_ref().map_or((0, 0), |s| s.hot);
+        c.x = (x as u64 * (video.0 as u64).saturating_sub(1) / 65535) as i32 - hot.0;
+        c.y = (y as u64 * (video.1 as u64).saturating_sub(1) / 65535) as i32 - hot.1;
+        c.visible = true;
+        c.local_until = now_us() + 200_000;
+        drop(c);
+        self.redraw();
     }
 
     pub fn send(&self, d: &Datagram) {
@@ -180,9 +184,9 @@ impl Session {
         self.writer.close();
         self.active.notify_all();
         self.redraw();
-        let h = self.hwnd.load(Relaxed);
-        if h != 0 {
-            unsafe { _ = PostMessageW(Some(HWND(h as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        let w = self.window.load(Relaxed);
+        if w != 0 {
+            os::close_window(w);
         }
         _ = self.udp.set_nonblocking(true); // lets a blocked receiver notice
         self.send(&Datagram::Hello);
@@ -325,7 +329,7 @@ impl Session {
 
     fn decode(&self, gpu: &Gpu, frames: mpsc::Receiver<Frame>) {
         boost_thread();
-        unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
+        os::decode_thread();
         let mut decoder: Option<Decoder> = None;
         let mut need_key = true;
         while let Ok(f) = frames.recv() {
@@ -390,12 +394,6 @@ impl Session {
                 }
             }
         }
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        unsafe { _ = windows::Win32::Foundation::CloseHandle(self.event()) };
     }
 }
 

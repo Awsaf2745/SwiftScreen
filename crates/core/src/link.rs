@@ -2,11 +2,9 @@
 use crate::crypto::{Keys, Opener, Pairing, Sealer, TAG};
 use crate::wire::{Control, Reader, Writer};
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream, UdpSocket};
-use std::os::windows::io::AsRawSocket;
+use std::net::{Shutdown, TcpStream};
 use std::sync::Mutex;
 use std::time::Duration;
-use windows::Win32::Networking::WinSock::{setsockopt, SOCKET, SOL_SOCKET, SO_RCVBUF, SO_SNDBUF};
 
 const MAGIC: &[u8] = b"SWSC";
 const VERSION: u16 = 1;
@@ -231,13 +229,7 @@ pub fn accept(
     }
 }
 
-/// Large buffers absorb keyframe bursts that arrive faster than we are scheduled.
-pub fn tune_udp(s: &UdpSocket) {
-    let size = (4i32 << 20).to_ne_bytes();
-    for opt in [SO_RCVBUF, SO_SNDBUF] {
-        unsafe { setsockopt(SOCKET(s.as_raw_socket() as usize), SOL_SOCKET, opt, Some(&size)) };
-    }
-}
+pub use crate::util::tune_udp;
 
 #[cfg(test)]
 mod tests {

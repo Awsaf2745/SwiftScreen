@@ -1,9 +1,13 @@
-#![windows_subsystem = "windows"]
-mod capture;
-mod encoder;
-mod inject;
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(target_os = "linux")]
+#[path = "linux/mod.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod os;
+#[cfg(test)]
+mod sample;
 mod server;
-mod vdd;
 
 use server::Host;
 use std::sync::atomic::Ordering::Relaxed;
@@ -11,39 +15,25 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use swiftscreen_core::config::Config;
 use swiftscreen_core::ui::{self, App, Options, Ui, Waker, MUTED, WARN};
-use swiftscreen_core::util::{arg, flag, init_log, wide};
+use swiftscreen_core::util::{arg, flag, init_log};
 use swiftscreen_core::{discovery, log, startup, PORT};
-use windows::core::{w, PCWSTR};
-use windows::Win32::Media::MediaFoundation::{MFStartup, MFSTARTUP_LITE, MF_VERSION};
-use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, SW_HIDE, SW_SHOWNORMAL};
 
 const NAME: &str = "SwiftScreen Host";
-const DRIVER_PAGE: &str = "https://support.parsec.app/hc/en-us/sections/32361161093780-Virtual-Display-Driver-VDD";
 
 struct HostApp {
     host: Arc<Host>,
     address: String,
-    monitors: Vec<capture::Monitor>,
+    monitors: Vec<os::Monitor>,
     driver: bool,
     settings: bool,
     last: (Instant, u32, f64),
 }
 
-fn open(verb: &str, file: &str, args: &str) {
-    let (v, f, a) = (wide(verb), wide(file), wide(args));
-    let show = if verb == "runas" { SW_HIDE } else { SW_SHOWNORMAL };
-    unsafe { ShellExecuteW(None, PCWSTR(v.as_ptr()), PCWSTR(f.as_ptr()), PCWSTR(a.as_ptr()), None, show) };
-}
-
 impl HostApp {
     fn refresh(&mut self) {
         self.address = discovery::local_addresses().first().map_or("not on a network yet".into(), |a| a.to_string());
-        self.driver = vdd::installed();
-        self.monitors = capture::monitors().into_iter().filter(|m| m.attached).collect();
+        self.driver = os::installed();
+        self.monitors = os::monitors().into_iter().filter(|m| m.attached).collect();
     }
 
     fn waiting(&mut self, ui: &mut Ui) {
@@ -77,7 +67,7 @@ impl HostApp {
             );
             ui.space(8.0);
             if ui.button("Open the driver's download page", false) {
-                open("open", DRIVER_PAGE, "");
+                os::open_driver_page();
             }
             ui.space(6.0);
             if ui.button("I've installed it, check again", false) {
@@ -159,7 +149,7 @@ impl App for HostApp {
             }
             ui.label("Startup");
             let mut on = startup::enabled(&self.host.config.lock().unwrap());
-            if ui.toggle("Start with Windows", &mut on) {
+            if ui.toggle(os::AUTOSTART, &mut on) {
                 startup::set(NAME, &mut self.host.config.lock().unwrap(), on);
             }
             ui.label("Paired devices");
@@ -189,8 +179,7 @@ impl App for HostApp {
             if ui.button(&format!("Add {w} × {h} at {hz} Hz (needs admin)"), false) {
                 self.host.disconnect();
                 self.host.status.lock().unwrap().wanted = None;
-                let exe = std::env::current_exe().unwrap_or_default();
-                open("runas", &exe.to_string_lossy(), &format!("--install-mode {w}x{h}x{hz}"));
+                os::add_mode((w, h, hz));
             }
         }
         ui.space(12.0);
@@ -202,33 +191,26 @@ impl App for HostApp {
 
 fn fail(s: &str) {
     log!("fatal: {s}");
-    let s = wide(s);
-    unsafe { MessageBoxW(None, PCWSTR(s.as_ptr()), w!("SwiftScreen Host"), MB_ICONERROR) };
+    os::show_error(s);
 }
 
 fn main() {
+    #[cfg(windows)]
     swiftscreen_core::util::system_dlls_only();
     if let Some(p) = arg("--log") {
         init_log(&p);
     }
-    if let Some(m) = arg("--install-mode") {
-        let v: Vec<u32> = m.split('x').filter_map(|n| n.parse().ok()).collect();
-        if let [w @ 640..=7680, h @ 480..=4320, hz @ 24..=240] = v[..] {
-            if let Err(e) = vdd::install_mode(w, h, hz) {
-                fail(&format!("Couldn't add that display mode: {e}"));
-            }
+    if let Some(r) = os::run_as_helper() {
+        if let Err(e) = r {
+            fail(&e);
         }
         return;
     }
     if !flag("--headless") && !startup::claim(NAME) {
         return;
     }
-    unsafe {
-        _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_err() {
-            return fail("Windows' media components are missing. On Windows N editions, install the Media Feature Pack.");
-        }
+    if let Err(e) = os::start() {
+        return fail(&e);
     }
     let port = arg("--port").and_then(|p| p.parse().ok()).unwrap_or(PORT);
     let ip = arg("--bind").and_then(|a| a.parse().ok()).unwrap_or(std::net::Ipv4Addr::UNSPECIFIED.into());
@@ -242,25 +224,19 @@ fn main() {
     if let Some(src) = arg("--source") {
         // "main", or a GDI name such as \\.\DISPLAY2
         *host.source.lock().unwrap() =
-            capture::monitors().into_iter().find(|m| m.device == src || src == "main" && m.primary).map(|m| m.device);
+            os::monitors().into_iter().find(|m| m.device == src || src == "main" && m.primary).map(|m| m.device);
     }
-    unsafe { timeBeginPeriod(1) };
     if flag("--headless") {
-        loop {
-            std::thread::park();
-        }
+        os::wait_for_quit();
+        host.finish();
+        return;
     }
     let mut app = HostApp { host: host.clone(), address: String::new(), monitors: vec![], driver: false, settings: false, last: (Instant::now(), 0, 0.0) };
-    startup::refresh(NAME, &host.config.lock().unwrap());
+    startup::refresh(NAME, &mut host.config.lock().unwrap());
     let o = Options { title: NAME, width: 420, height: 600, hidden: flag("--tray"), notice: None };
     if let Err(e) = ui::run(o, &mut app) {
         fail(&e.to_string());
     }
-    host.disconnect();
-    // Give the virtual display a moment to unplug cleanly.
-    let end = Instant::now() + Duration::from_secs(2);
-    while host.status.lock().unwrap().client.is_some() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    unsafe { timeEndPeriod(1) };
+    host.finish();
+    os::stop();
 }

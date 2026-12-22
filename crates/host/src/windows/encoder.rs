@@ -296,6 +296,42 @@ fn nal_types(d: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::sample;
+    use swiftscreen_core::util::now_us;
+    use windows::Win32::Graphics::Direct3D11::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+    use windows::Win32::Media::MediaFoundation::{MFStartup, MFSTARTUP_LITE, MF_VERSION};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+    /// Writes tests/windows-nvenc.bin, which the Linux client's test plays.
+    /// Needs a hardware encoder: `cargo test -p swiftscreen-host sample_for -- --ignored`
+    #[test]
+    #[ignore]
+    fn sample_for_other_systems() {
+        unsafe {
+            _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+        }
+        let gpu = Gpu::new(None).unwrap();
+        let luid = crate::os::capture::primary_adapter_luid().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink = Box::new(move |d: Vec<u8>, key: bool, _: u64| tx.send((d, key)).unwrap());
+        let enc = Encoder::new(&gpu, luid, sample::SIZE, 60, 6_000_000, sink).unwrap();
+        let mut file = vec![];
+        for i in 0..sample::FRAMES {
+            while !enc.ready(Duration::from_millis(100)).unwrap() {}
+            let t = gpu.texture(sample::SIZE.0, sample::SIZE.1, DXGI_FORMAT_NV12, D3D11_BIND_RENDER_TARGET).unwrap();
+            let p = sample::picture(i);
+            unsafe { gpu.context.UpdateSubresource(&t, 0, None, p.as_ptr() as _, sample::SIZE.0, 0) };
+            enc.encode(&t, now_us(), i == 0).unwrap();
+            let (d, key) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(key, i == 0);
+            sample::add(&mut file, &d);
+        }
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/windows-nvenc.bin"), file).unwrap();
+    }
+
     #[test]
     fn finds_nals() {
         assert_eq!(super::nal_types(&[0, 0, 0, 1, 0x67, 9, 0, 0, 1, 0x68, 0, 0, 1, 0x65, 1, 0, 0, 1, 0x61]), [7, 8, 5]);

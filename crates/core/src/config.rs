@@ -1,4 +1,4 @@
-//! Tiny `key=value` settings file in %APPDATA%\SwiftScreen.
+//! Tiny `key=value` settings file in the user's own settings folder.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -11,7 +11,7 @@ impl Config {
     pub fn load(name: &str) -> Self {
         let dir = crate::util::arg("--config-dir")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("SwiftScreen")))
+            .or_else(crate::util::settings_dir)
             .unwrap_or_default();
         _ = std::fs::create_dir_all(&dir);
         let path = dir.join(format!("{name}.ini"));
@@ -53,7 +53,7 @@ impl Config {
     fn save(&self) {
         let text: String = self.map.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
         let tmp = self.path.with_extension("tmp");
-        if std::fs::write(&tmp, text).is_ok() {
+        if crate::util::write_private(&tmp, &text).is_ok() {
             _ = std::fs::rename(&tmp, &self.path);
         }
     }

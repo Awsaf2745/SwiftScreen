@@ -1,7 +1,13 @@
-//! Embeds the icon, version details and manifest into the exe.
+//! Embeds the icon, version details and manifest into the Windows exe.
 use std::path::PathBuf;
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        // The package brings its own FFmpeg, next to the program. The old tag
+        // also covers the libraries that FFmpeg itself needs from there.
+        println!("cargo:rustc-link-arg-bins=-Wl,--disable-new-dtags,-rpath,$ORIGIN");
+        return;
+    }
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let path = |p: &str| root.join(p).display().to_string().replace('\\', "/");
     let (template, icon, manifest) = (path("../core/app.rc.in"), path("../../assets/host.ico"), path("../core/app.manifest"));

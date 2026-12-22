@@ -5,10 +5,19 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-windows = { workspace = true }
-windows-numerics = { workspace = true }
 spake2 = "0.4"
 hkdf = "0.12"
 sha2 = "0.10"
 aes-gcm = "0.10"
 getrandom = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+windows-numerics = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+swiftscreen-native = { path = "../native" }
+libc = "0.2"
+x11rb = { version = "0.13", features = [
+  "cursor", "damage", "dpms", "present", "randr", "resource_manager", "screensaver", "shm", "xfixes", "xinput", "xkb", "xtest",
+] }

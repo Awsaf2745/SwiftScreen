@@ -1,0 +1,9 @@
+[package]
+name = "swiftscreen-connector"
+description = "Tells the Linux kernel that an unused display port has a monitor plugged in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

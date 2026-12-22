@@ -1,11 +1,13 @@
 //! The full-screen viewer window: presents in step with the display and
 //! forwards mouse and keyboard.
-use crate::decoder::Picture;
+use super::decoder::Picture;
+use crate::pacer::Pacer;
 use crate::session::{Connected, End, Session, Shape};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
-use swiftscreen_core::gfx::{letterbox, Converter, Gpu};
+use swiftscreen_core::geom::{letterbox, to_picture};
+use swiftscreen_core::gfx::{Converter, Gpu};
 use swiftscreen_core::log;
 use swiftscreen_core::ui::{app_icon, color, display_change, VIEW_CLASS, WM_QUIT_APP, WM_SHOW_APP};
 use swiftscreen_core::util::{boost_thread, now_us, wide};
@@ -22,7 +24,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
-use windows::Win32::System::Threading::{WaitForSingleObject, WaitForSingleObjectEx};
+use windows::Win32::System::Threading::{WaitForSingleObjectEx};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -43,39 +45,6 @@ fn pack(w: u32, h: u32) -> u64 {
 }
 fn unpack(v: u64) -> (u32, u32) {
     ((v >> 32) as u32, v as u32)
-}
-
-/// Decides which decoded picture each display refresh shows.
-#[derive(Default)]
-struct Pacer {
-    surplus_since: Option<u64>,
-}
-
-impl Pacer {
-    /// Given how many pictures wait, how many of the oldest to skip first.
-    ///
-    /// Showing pictures one per refresh absorbs bursts: a late frame leaves one
-    /// waiting, which then cushions the next delay. If that cushion never gets
-    /// used it is only added delay (or the clocks drift), so it is let go.
-    fn skip(&mut self, waiting: usize, smooth: bool, now: u64) -> usize {
-        if waiting <= 1 {
-            self.surplus_since = None;
-            return 0;
-        }
-        if !smooth {
-            return waiting - 1;
-        }
-        if waiting > 3 {
-            self.surplus_since = None;
-            return waiting - 2;
-        }
-        let since = *self.surplus_since.get_or_insert(now);
-        if now - since > 400_000 {
-            self.surplus_since = None;
-            return 1;
-        }
-        0
-    }
 }
 
 struct Renderer {
@@ -246,11 +215,11 @@ impl Renderer {
         let mut hint = true;
         while s.alive.load(Relaxed) {
             if s.pictures.lock().unwrap().is_empty() {
-                let r = unsafe { WaitForSingleObject(s.event(), 250) };
+                let signalled = s.signal.wait(250);
                 let hint_over = hint && now_us() >= sh.hint_until;
                 hint &= !hint_over;
                 // Nothing new: leave the last image up and use no GPU at all.
-                if r == WAIT_TIMEOUT && !hint_over && !sh.stats.load(Relaxed) && self.back.is_some() {
+                if !signalled && !hint_over && !sh.stats.load(Relaxed) && self.back.is_some() {
                     continue;
                 }
             }
@@ -309,26 +278,11 @@ struct View {
 impl View {
     /// Client pixels to 0..=65535 across the picture.
     fn map(&self, x: i32, y: i32) -> Option<(u16, u16)> {
-        let video = unpack(self.shared.video.load(Relaxed));
-        if video.0 == 0 {
-            return None;
-        }
-        let r = letterbox(video, unpack(self.shared.size.load(Relaxed)));
-        let f = |v: i32, lo: i32, hi: i32| ((v.clamp(lo, hi - 1) - lo) as i64 * 65535 / (hi - lo - 1).max(1) as i64) as u16;
-        Some((f(x, r.left, r.right), f(y, r.top, r.bottom)))
+        to_picture(unpack(self.shared.video.load(Relaxed)), unpack(self.shared.size.load(Relaxed)), x, y)
     }
 
     fn steer(&self, x: u16, y: u16) {
-        let video = unpack(self.shared.video.load(Relaxed));
-        let s = &self.shared.session;
-        let mut c = s.cursor.lock().unwrap();
-        let hot = c.shape.as_ref().map_or((0, 0), |s| s.hot);
-        c.x = (x as u64 * (video.0 as u64 - 1) / 65535) as i32 - hot.0;
-        c.y = (y as u64 * (video.1 as u64 - 1) / 65535) as i32 - hot.1;
-        c.visible = true;
-        c.local_until = now_us() + 200_000;
-        drop(c);
-        s.redraw();
+        self.shared.session.steer(unpack(self.shared.video.load(Relaxed)), x, y);
     }
 
     fn release_all(&mut self) {
@@ -436,7 +390,7 @@ unsafe fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: b
     let mut rc = RECT::default();
     GetClientRect(hwnd, &mut rc)?;
     shared.size.store(pack(rc.right as u32, rc.bottom as u32), Relaxed);
-    session.hwnd.store(hwnd.0 as isize, Relaxed);
+    session.window.store(hwnd.0 as isize, Relaxed);
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
 
     let mut renderer = Renderer::new(gpu.clone(), hwnd)?;
@@ -587,7 +541,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_DESTROY => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            session.hwnd.store(0, Relaxed);
+            session.window.store(0, Relaxed);
             PostQuitMessage(0);
         }
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
@@ -595,54 +549,3 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     LRESULT(0)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Pacer;
-
-    /// Runs frames with the given arrival times through a 120 Hz display.
-    /// Returns (refreshes without a new frame, frames skipped).
-    fn play(arrivals: &[u64], smooth: bool) -> (u32, u32) {
-        let (mut p, mut waiting, mut i, mut t) = (Pacer::default(), 0usize, 0, 0u64);
-        let (mut repeats, mut skipped) = (0, 0);
-        while i < arrivals.len() || waiting > 0 {
-            while i < arrivals.len() && arrivals[i] <= t {
-                waiting += 1;
-                i += 1;
-            }
-            let n = p.skip(waiting, smooth, t);
-            waiting -= n;
-            skipped += n as u32;
-            if waiting > 0 {
-                waiting -= 1;
-            } else {
-                repeats += 1;
-            }
-            t += 8_333;
-        }
-        (repeats, skipped)
-    }
-
-    #[test]
-    fn steady_stream_is_untouched() {
-        let a: Vec<u64> = (0..600).map(|i| i * 8_333 + 4_000).collect();
-        let (repeats, skipped) = play(&a, true);
-        assert!(repeats <= 1 && skipped == 0, "{repeats} {skipped}");
-    }
-
-    #[test]
-    fn smooth_mode_absorbs_jitter_that_fast_mode_shows() {
-        // Every tenth frame arrives 7 ms late.
-        let a: Vec<u64> = (0..600).map(|i| i * 8_333 + 4_000 + if i % 10 == 9 { 7_000 } else { 0 }).collect();
-        let (smooth, fast) = (play(&a, true), play(&a, false));
-        assert!(smooth.0 + smooth.1 < 35, "smooth {smooth:?}");
-        assert!(fast.0 + fast.1 > 100, "fast {fast:?}");
-    }
-
-    #[test]
-    fn stall_does_not_leave_lasting_delay() {
-        let mut p = Pacer::default();
-        assert_eq!(p.skip(10, true, 0), 8);
-        assert_eq!(p.skip(2, true, 10_000), 0);
-        assert_eq!(p.skip(2, true, 500_000), 1);
-    }
-}

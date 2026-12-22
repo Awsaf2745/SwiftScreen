@@ -1,0 +1,4 @@
+[SwiftScreen Host]
+title=SwiftScreen Host
+description=Lets other PCs on the network use SwiftScreen Client with this one
+ports=47800/tcp|47800/udp

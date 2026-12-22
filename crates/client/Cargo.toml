@@ -6,7 +6,13 @@ license.workspace = true
 
 [dependencies]
 swiftscreen-core = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
 windows = { workspace = true }
 
 [build-dependencies]
 embed-resource = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+swiftscreen-native = { path = "../native" }
+x11rb = "0.13"

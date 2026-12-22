@@ -1,8 +1,16 @@
-#![windows_subsystem = "windows"]
-mod decoder;
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(target_os = "linux")]
+#[path = "linux/mod.rs"]
+mod os;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod os;
+mod pacer;
+#[cfg(test)]
+mod sample;
 mod session;
-mod stream;
 
+use os::screen_mode;
 use session::{Connected, End};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -12,15 +20,9 @@ use swiftscreen_core::config::{hex, Config};
 use swiftscreen_core::discovery::{self, Found};
 use swiftscreen_core::link::LinkError;
 use swiftscreen_core::ui::{self, App, Exit, Options, Ui, Waker, MUTED, WARN};
-use swiftscreen_core::util::{arg, flag, init_log, system_dlls_only};
+use swiftscreen_core::ui::WindowId;
+use swiftscreen_core::util::{arg, flag, init_log};
 use swiftscreen_core::{log, startup, PORT};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::Media::MediaFoundation::{MFStartup, MFSTARTUP_LITE, MF_VERSION};
-use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 
 const NAME: &str = "SwiftScreen Client";
 
@@ -64,26 +66,6 @@ struct Launcher {
     /// disconnected on purpose, or it needs attention first.
     paused: Option<[u8; 16]>,
     result: Option<Connected>,
-}
-
-/// Size and refresh rate of the screen the window is on.
-fn screen_mode(hwnd: Option<HWND>) -> (u32, u32, u32) {
-    unsafe {
-        let mut info = MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-        let m = MonitorFromWindow(hwnd.unwrap_or_default(), MONITOR_DEFAULTTOPRIMARY);
-        _ = GetMonitorInfoW(m, &mut info as *mut _ as *mut MONITORINFO);
-        let mut d = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
-        if !EnumDisplaySettingsW(PCWSTR(info.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut d).as_bool() {
-            return (1920, 1080, 60);
-        }
-        // Windows truncates rates such as 119.88 Hz.
-        let hz = match d.dmDisplayFrequency {
-            h @ (59 | 74 | 89 | 119 | 143 | 164 | 239) => h + 1,
-            h => h.max(30),
-        };
-        (d.dmPelsWidth, d.dmPelsHeight, hz)
-    }
 }
 
 fn resolve(s: &str) -> Option<SocketAddr> {
@@ -135,9 +117,9 @@ impl Launcher {
         me
     }
 
-    fn begin(&mut self, hwnd: HWND, by_itself: bool) {
+    fn begin(&mut self, window: WindowId, by_itself: bool) {
         let Some((_, addr)) = self.target.clone() else { return };
-        let mut want = screen_mode(Some(hwnd));
+        let mut want = screen_mode(Some(window));
         if self.limit == 1 {
             want.2 = want.2.min(60);
         }
@@ -157,7 +139,7 @@ impl Launcher {
     }
 
     /// Connects to a paired host that has turned up, if nothing else is going on.
-    fn auto_connect(&mut self, hwnd: HWND) {
+    fn auto_connect(&mut self, window: WindowId) {
         let found = self.shared.found.lock().unwrap().clone();
         if self.paused.is_some_and(|p| !found.iter().any(|f| f.id == p)) {
             self.paused = None; // it left, so its return is a fresh start
@@ -170,7 +152,7 @@ impl Launcher {
         if let Some(f) = pick {
             log!("found paired host {}, connecting", f.name);
             self.target = Some((f.name, f.addr));
-            self.begin(hwnd, true);
+            self.begin(window, true);
         }
     }
 
@@ -241,7 +223,7 @@ impl Launcher {
             let detail = format!("{}{}", f.addr.ip(), if paired { "  ·  Paired" } else { "" });
             if ui.item(&f.name, &detail, false) {
                 self.target = Some((f.name.clone(), f.addr));
-                self.begin(ui.hwnd, false);
+                self.begin(ui.window, false);
             }
         }
         if found.is_empty() {
@@ -256,7 +238,7 @@ impl Launcher {
                 Some(a) => {
                     self.config.lock().unwrap().set("address", self.address.trim());
                     self.target = Some((self.address.trim().into(), a));
-                    self.begin(ui.hwnd, false);
+                    self.begin(ui.window, false);
                 }
                 None => self.message = Some("That address couldn't be found.".into()),
             }
@@ -272,7 +254,7 @@ impl Launcher {
     }
 
     fn options(&mut self, ui: &mut Ui) {
-        let (w, h, hz) = screen_mode(Some(ui.hwnd));
+        let (w, h, hz) = screen_mode(Some(ui.window));
         ui.label("Refresh rate");
         if ui.choice(&[&format!("Match this screen ({hz} Hz)"), "Limit to 60 Hz"], &mut self.limit) {
             self.config.lock().unwrap().set("limit", self.limit);
@@ -288,7 +270,7 @@ impl Launcher {
             self.config.lock().unwrap().set("auto", self.auto as u8);
         }
         let mut on = startup::enabled(&self.config.lock().unwrap());
-        if ui.toggle("Start with Windows", &mut on) {
+        if ui.toggle(os::AUTOSTART, &mut on) {
             startup::set(NAME, &mut self.config.lock().unwrap(), on);
         }
         ui.space(24.0);
@@ -344,7 +326,7 @@ impl App for Launcher {
         Some("Still running here, ready to connect. Right-click the icon to quit.".into())
     }
 
-    fn tick(&mut self, hwnd: HWND) -> bool {
+    fn tick(&mut self, window: WindowId) -> bool {
         let state = std::mem::take(&mut *self.shared.state.lock().unwrap());
         match state {
             State::Ready(c) => {
@@ -353,7 +335,7 @@ impl App for Launcher {
             }
             State::Failed(e) => self.failed(e),
             State::Connecting => *self.shared.state.lock().unwrap() = State::Connecting,
-            State::Idle => self.auto_connect(hwnd),
+            State::Idle => self.auto_connect(window),
         }
         true
     }
@@ -374,7 +356,7 @@ impl App for Launcher {
             let enter = ui.field(&mut self.pin, "6 digits", 6, |c| c.is_ascii_digit());
             ui.space(10.0);
             if (ui.button("Connect", true) || enter) && self.pin.len() == 6 {
-                self.begin(ui.hwnd, false);
+                self.begin(ui.window, false);
             }
             ui.space(8.0);
             if ui.button("Back", false) {
@@ -395,7 +377,8 @@ impl App for Launcher {
 }
 
 fn main() {
-    system_dlls_only();
+    #[cfg(windows)]
+    swiftscreen_core::util::system_dlls_only();
     if let Some(p) = arg("--log") {
         init_log(&p);
     }
@@ -403,12 +386,7 @@ fn main() {
     if direct.is_none() && !startup::claim(NAME) {
         return;
     }
-    unsafe {
-        _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        _ = MFStartup(MF_VERSION, MFSTARTUP_LITE);
-        timeBeginPeriod(1);
-    }
+    os::start();
     let config = Arc::new(Mutex::new(Config::load("client")));
     let (windowed, stats) = (flag("--window"), flag("--stats"));
 
@@ -422,13 +400,13 @@ fn main() {
             session::connect(addr, arg("--pin").as_deref(), want, &config)
         });
         match r {
-            Ok(c) => log!("finished: {:?}", stream::run(c, !flag("--fast"), windowed, stats)),
+            Ok(c) => log!("finished: {:?}", os::run(c, !flag("--fast"), windowed, stats)),
             Err(e) => log!("finished: {e}"),
         }
         return;
     }
 
-    startup::refresh(NAME, &config.lock().unwrap());
+    startup::refresh(NAME, &mut config.lock().unwrap());
     let mut app = Launcher::new(config);
     let (mut hidden, mut notice) = (flag("--tray"), None);
     loop {
@@ -441,14 +419,14 @@ fn main() {
         }
         hidden = out.hidden;
         let (host, name) = (c.session.host_id, c.session.host_name.clone());
-        let end = stream::run(c, app.smooth == 0, windowed, stats);
+        let end = os::run(c, app.smooth == 0, windowed, stats);
         log!("session ended: {end:?}");
         if end == End::Quit {
             break;
         }
         notice = app.finished(end, host, &name);
     }
-    unsafe { timeEndPeriod(1) };
+    os::stop();
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Creates a real extra monitor through Parsec's signed Virtual Display Driver.
 //! The driver removes the monitor by itself if this process stops pinging it,
 //! so a crash can never leave a phantom screen behind.
-use crate::capture::{current_mode, monitors, primary_adapter_luid};
+use super::capture::{current_mode, monitors, primary_adapter_luid};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -113,7 +113,7 @@ impl VirtualDisplay {
             b[5..9].copy_from_slice(&l.HighPart.to_le_bytes());
             _ = driver.call(SET_GPU, &b); // only newer drivers know this one
         }
-        let ours = |m: &crate::capture::Monitor| m.hardware.contains(MONITOR_ID);
+        let ours = |m: &super::capture::Monitor| m.hardware.contains(MONITOR_ID);
         let before: Vec<String> = monitors().into_iter().filter(ours).map(|m| m.device).collect();
         let index = driver.call(ADD, &[]).map_err(|e| format!("The driver refused to add a display ({e})."))?;
         let stop = Arc::new(AtomicBool::new(false));

@@ -144,21 +144,3 @@ impl Converter {
     }
 }
 
-/// Largest centred rectangle with the source's shape.
-pub fn letterbox(src: (u32, u32), dst: (u32, u32)) -> RECT {
-    let (sw, sh, dw, dh) = (src.0.max(1) as u64, src.1.max(1) as u64, dst.0 as u64, dst.1 as u64);
-    let (w, h) = if sw * dh > dw * sh { (dw, dw * sh / sw) } else { (dh * sw / sh, dh) };
-    let (x, y) = ((dw - w) / 2, (dh - h) / 2);
-    RECT { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn letterbox_keeps_shape() {
-        assert_eq!(letterbox((1920, 1080), (1920, 1080)), RECT { left: 0, top: 0, right: 1920, bottom: 1080 });
-        assert_eq!(letterbox((1920, 1080), (1920, 1200)), RECT { left: 0, top: 60, right: 1920, bottom: 1140 });
-        assert_eq!(letterbox((1080, 1920), (1920, 1080)).top, 0);
-    }
-}

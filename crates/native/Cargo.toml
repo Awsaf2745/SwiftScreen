@@ -1,0 +1,13 @@
+[package]
+name = "swiftscreen-native"
+description = "SwiftScreen's thin layer over FFmpeg, EGL and Cairo on Linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

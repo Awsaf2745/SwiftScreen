@@ -1,0 +1,76 @@
+# Builds, tests and packages the Linux apps. The .deb files are attached to
+# each run as "linux-installers".
+name: Linux
+on:
+  push:
+    branches: [linux]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # The oldest system the packages should run on.
+    container: ubuntu:22.04
+    timeout-minutes: 30
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      FFMPEG: /opt/swiftscreen-ffmpeg
+      PKG_CONFIG_PATH: /opt/swiftscreen-ffmpeg/lib/pkgconfig
+      LD_LIBRARY_PATH: /opt/swiftscreen-ffmpeg/lib
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends build-essential nasm pkg-config curl git ca-certificates xz-utils \
+            libva-dev libdrm-dev libopenh264-dev libcairo2-dev libpango1.0-dev libx11-dev libegl-dev libgles-dev \
+            dpkg-dev file imagemagick xvfb openbox xdotool x11-utils libgl1-mesa-dri libegl1 libegl-mesa0 libgles2 \
+            fonts-dejavu-core libxcursor1 procps >/dev/null
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: /opt/swiftscreen-ffmpeg
+          key: ffmpeg-${{ hashFiles('installer/linux/build-ffmpeg.sh') }}
+      - name: Build FFmpeg
+        run: sh installer/linux/build-ffmpeg.sh "$FFMPEG"
+      - name: Install Rust
+        run: |
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: cargo-${{ hashFiles('Cargo.lock') }}-
+      - name: Check
+        run: cargo clippy --workspace --all-targets --locked
+      - name: Unit tests
+        run: SWIFTSCREEN_SAMPLE=$PWD/linux-cpu.bin cargo test --workspace --locked
+      - name: Build
+        run: cargo build --release --locked --workspace --examples --bins
+      - name: Pack
+        run: sh installer/linux/build-deb.sh "$FFMPEG"
+      - name: Run host and client together
+        run: |
+          apt-get install -qy ./dist/*.deb >/dev/null
+          env -u LD_LIBRARY_PATH bash installer/linux/test.sh /usr/bin/swiftscreen-host /usr/bin/swiftscreen-client "$PWD/target/release/examples/motion" "$PWD/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: |
+            results/*.png
+            results/*.log
+            linux-cpu.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: dist/*
