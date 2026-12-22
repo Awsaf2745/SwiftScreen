@@ -31,7 +31,10 @@ struct ss_gl {
     const AVFrame *last;
     int64_t last_pts;
     int no_import;
+    int proven, rest; /* how often importing was seen to work, and pictures until the next look */
+    GLuint small, fbo;
     const char *path;
+    char about[200];
     GLuint slot[SLOTS];
     PFNEGLCREATEIMAGEKHRPROC create_image;
     PFNEGLDESTROYIMAGEKHRPROC destroy_image;
@@ -165,6 +168,8 @@ ss_gl *ss_gl_open(uint32_t window, char *err, size_t n) {
     g->modifiers = has(ee, "EGL_EXT_image_dma_buf_import_modifiers");
     g->no_import = !(has(ee, "EGL_EXT_image_dma_buf_import") && has(ge, "GL_OES_EGL_image") && g->create_image && g->destroy_image &&
                      g->target_texture);
+    const char *r = (const char *)glGetString(GL_RENDERER), *v = (const char *)glGetString(GL_VERSION);
+    snprintf(g->about, sizeof g->about, "%.110s, %.60s", r ? r : "?", v ? v : "?");
     return g;
 }
 
@@ -200,10 +205,12 @@ void ss_gl_begin(ss_gl *g, int w, int h, uint32_t rgb) {
 }
 
 /* Pixels from the top left, to clip space. */
-static void quad(ss_gl *g, GLint rect, float x, float y, float w, float h) {
+static void clip(const ss_gl *g, float r[4], float x, float y, float w, float h) {
     float sx = 2.0f / (float)g->win_w, sy = 2.0f / (float)g->win_h;
-    glUniform4f(rect, x * sx - 1.0f, 1.0f - y * sy, w * sx, -h * sy);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    r[0] = x * sx - 1.0f;
+    r[1] = 1.0f - y * sy;
+    r[2] = w * sx;
+    r[3] = -h * sy;
 }
 
 static void upload(ss_gl *g, int i, GLint internal, GLenum format, int bytes, int w, int h, const uint8_t *p, int stride) {
@@ -274,16 +281,8 @@ static int import(ss_gl *g, const AVFrame *f) {
     return ok;
 }
 
-static int load(ss_gl *g, const AVFrame *f) {
-    if (f->format == AV_PIX_FMT_VAAPI && !g->no_import) {
-        if (import(g, f)) {
-            g->path = "GPU";
-            return 1;
-        }
-        /* For example decoding on one GPU while another drives the screen. */
-        g->no_import = 1;
-        drop_import(g);
-    }
+/* Fills the textures from main memory, fetching the picture there if need be. */
+static int copy(ss_gl *g, const AVFrame *f) {
     AVFrame *t = NULL;
     if (f->hw_frames_ctx) {
         t = av_frame_alloc();
@@ -308,10 +307,102 @@ static int load(ss_gl *g, const AVFrame *f) {
     } else {
         ok = 0;
     }
-    if (g->destroy_image) drop_import(g);
-    g->path = t ? "copied from GPU" : "CPU";
     av_frame_free(&t);
     return ok;
+}
+
+/* Draws the current picture into the rectangle set by `r`. */
+static void paint(ss_gl *g, int imported, const float r[4]) {
+    const GLuint *t = imported ? g->ext : g->tex;
+    int n = imported ? 2 : g->planes;
+    for (int i = 0; i < n; i++) {
+        glActiveTexture(GL_TEXTURE0 + (GLenum)i);
+        glBindTexture(GL_TEXTURE_2D, t[i]);
+    }
+    glUseProgram(n == 3 ? g->prog_i420 : g->prog_nv12);
+    glDisable(GL_BLEND);
+    glUniform4fv(n == 3 ? g->rect_i420 : g->rect_nv12, 1, r);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+enum { SMALL_W = 64, SMALL_H = 36, SMALL = SMALL_W * SMALL_H };
+
+/* Draws the picture small and out of sight, to be looked at. */
+static int peek(ss_gl *g, int imported, uint8_t *rgba) {
+    if (!g->fbo) {
+        glGenTextures(1, &g->small);
+        smooth(g->small, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SMALL_W, SMALL_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glGenFramebuffers(1, &g->fbo);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, g->fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g->small, 0);
+    int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (ok) {
+        static const float all[4] = {-1.0f, 1.0f, 2.0f, -2.0f};
+        glViewport(0, 0, SMALL_W, SMALL_H);
+        paint(g, imported, all);
+        while (glGetError()) {}
+        glReadPixels(0, 0, SMALL_W, SMALL_H, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        ok = glGetError() == GL_NO_ERROR;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, g->win_w, g->win_h);
+    return ok;
+}
+
+/* 1 if the pictures match, 0 if not, -1 if an empty one would pass as well. */
+static int match(const uint8_t *shown, const uint8_t *right) {
+    int off = 0, lo = 255, hi = 0, light = 0, dark = 0;
+    for (int i = 0; i < SMALL; i++) {
+        const uint8_t *a = shown + 4 * i, *b = right + 4 * i;
+        off += abs(a[0] - b[0]) > 24 || abs(a[1] - b[1]) > 24 || abs(a[2] - b[2]) > 24;
+        lo = b[1] < lo ? b[1] : lo;
+        hi = b[1] > hi ? b[1] : hi;
+    }
+    if (off > SMALL / 200) return 0;
+    for (int i = 0; i < SMALL; i++) {
+        light += right[4 * i + 1] > hi - 16;
+        dark += right[4 * i + 1] < lo + 16;
+    }
+    return hi - lo > 64 && light > SMALL / 100 && dark > SMALL / 100 ? 1 : -1;
+}
+
+int ss_gl_mistrust(ss_gl *g, const ss_frame *right, const ss_frame *shown) {
+    uint8_t a[SMALL * 4], b[SMALL * 4];
+    g->last = NULL;
+    if (!copy(g, shown) || !peek(g, 0, a) || !copy(g, right) || !peek(g, 0, b)) return -1;
+    return !match(a, b);
+}
+
+static int load(ss_gl *g, const AVFrame *f) {
+    if (f->format == AV_PIX_FMT_VAAPI && !g->no_import) {
+        if (import(g, f)) {
+            g->path = "GPU";
+            if (g->proven >= 2 || g->rest-- > 0) return 1;
+            /* Some drivers take a picture and then show nothing, or noise. So
+             * the first ones are also copied, and both results compared. */
+            uint8_t a[SMALL * 4], b[SMALL * 4];
+            g->rest = 10;
+            if (!peek(g, 1, a) || !copy(g, f) || !peek(g, 0, b)) return 1;
+            int m = match(a, b);
+            if (m) {
+                g->proven += m > 0;
+                return 1;
+            }
+            g->path = "copied from GPU, because drawing straight from it goes wrong";
+        } else {
+            /* For example decoding on one GPU while another drives the screen. */
+            g->path = "copied from GPU";
+        }
+        g->no_import = 1;
+    } else if (!f->hw_frames_ctx) {
+        g->path = "CPU";
+    } else if (!strcmp(g->path, "none")) {
+        g->path = "copied from GPU";
+    }
+    if (g->destroy_image) drop_import(g);
+    return copy(g, f);
 }
 
 int ss_gl_picture(ss_gl *g, const ss_frame *f, int x, int y, int w, int h) {
@@ -321,15 +412,9 @@ int ss_gl_picture(ss_gl *g, const ss_frame *f, int x, int y, int w, int h) {
         g->last = f;
         g->last_pts = f->pts;
     }
-    const GLuint *t = g->ext_live ? g->ext : g->tex;
-    int n = g->ext_live ? 2 : g->planes;
-    for (int i = 0; i < n; i++) {
-        glActiveTexture(GL_TEXTURE0 + (GLenum)i);
-        glBindTexture(GL_TEXTURE_2D, t[i]);
-    }
-    glUseProgram(n == 3 ? g->prog_i420 : g->prog_nv12);
-    glDisable(GL_BLEND);
-    quad(g, n == 3 ? g->rect_i420 : g->rect_nv12, (float)x, (float)y, (float)w, (float)h);
+    float r[4];
+    clip(g, r, (float)x, (float)y, (float)w, (float)h);
+    paint(g, g->ext_live, r);
     return 0;
 }
 
@@ -346,7 +431,10 @@ void ss_gl_draw(ss_gl *g, int slot, float x, float y, float w, float h) {
     glBindTexture(GL_TEXTURE_2D, g->slot[slot]);
     glUseProgram(g->prog_rgba);
     glEnable(GL_BLEND);
-    quad(g, g->rect_rgba, x, y, w, h);
+    float r[4];
+    clip(g, r, x, y, w, h);
+    glUniform4fv(g->rect_rgba, 1, r);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 int ss_gl_present(ss_gl *g) { return eglSwapBuffers(g->d, g->s) ? 0 : -1; }
@@ -357,3 +445,4 @@ int ss_gl_read(ss_gl *g, int x, int y, uint8_t *rgba) {
 }
 
 const char *ss_gl_path(const ss_gl *g) { return g->path; }
+const char *ss_gl_about(const ss_gl *g) { return g->about; }

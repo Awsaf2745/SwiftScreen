@@ -3,7 +3,7 @@ use std::net::{Ipv4Addr, UdpSocket};
 use std::os::windows::io::AsRawSocket;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use windows::core::PCWSTR;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Networking::WinSock::{setsockopt, SOCKET, SOL_SOCKET, SO_RCVBUF, SO_SNDBUF};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -108,6 +108,25 @@ impl Drop for Signal {
 /// Raises the calling thread so short, latency-critical work is not delayed.
 pub fn boost_thread() {
     unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+}
+
+/// The version of Windows, for the log.
+pub fn about() -> String {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let read = |name: PCWSTR| {
+        let (mut buf, key) = ([0u16; 64], w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"));
+        let mut size = size_of_val(&buf) as u32;
+        let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut size)) };
+        if r.is_ok() { from_wide(&buf) } else { "?".into() }
+    };
+    format!("Windows {} build {}", read(w!("DisplayVersion")), read(w!("CurrentBuild")))
+}
+
+/// Opens a file in whatever the user has for it.
+pub fn show_file(path: &std::path::Path) {
+    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let p = wide(&path.to_string_lossy());
+    unsafe { ShellExecuteW(None, w!("open"), PCWSTR(p.as_ptr()), None, None, SW_SHOWNORMAL) };
 }
 
 pub fn computer_name() -> String {

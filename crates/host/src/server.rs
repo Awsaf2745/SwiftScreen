@@ -10,7 +10,7 @@ use swiftscreen_core::crypto::{Opener, Sealer};
 use swiftscreen_core::geom::Rect;
 use swiftscreen_core::link::{self, Accept, Link, LinkError, LinkWriter};
 use swiftscreen_core::ui::Waker;
-use swiftscreen_core::util::{boost_thread, now_us, random, Sleeper};
+use swiftscreen_core::util::{boost_thread, log_all, now_us, random, Sleeper};
 use swiftscreen_core::video::Packetizer;
 use swiftscreen_core::wire::{Control, Datagram};
 use swiftscreen_core::{discovery, log};
@@ -249,13 +249,16 @@ impl Host {
         let mut reader = link.reader;
         reader.set_timeout(Some(Duration::from_secs(6))); // clients report twice a second
         let mut injector = Injector::default();
-        let mut clean_since = now_us();
+        let (mut clean_since, mut reports) = (now_us(), 0u32);
         while session.alive.load(Relaxed) {
             match reader.recv() {
                 Ok(Control::Stats { loss, fps, latency_us }) => {
                     self.latency_us.store(latency_us, Relaxed);
                     adapt(&session, loss, &mut clean_since);
-                    log!("client: {fps} fps, {latency_us} us, loss {loss}/1000");
+                    reports += 1;
+                    if log_all() || reports <= 6 || reports % 60 == 0 {
+                        log!("client: {fps} fps, {latency_us} us, loss {loss}/1000");
+                    }
                 }
                 Ok(Control::Bye) => break,
                 Ok(m) => {

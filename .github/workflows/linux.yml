@@ -31,7 +31,7 @@ jobs:
           apt-get update -q
           apt-get install -qy --no-install-recommends build-essential nasm pkg-config curl git ca-certificates xz-utils \
             libva-dev libdrm-dev libopenh264-dev libcairo2-dev libpango1.0-dev libx11-dev libegl-dev libgles-dev \
-            dpkg-dev file imagemagick fonts-dejavu-core >/dev/null
+            dpkg-dev file imagemagick fonts-dejavu-core xvfb xauth libgl1-mesa-dri libegl-mesa0 >/dev/null
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         id: ffmpeg
@@ -59,7 +59,7 @@ jobs:
       - name: Check
         run: cargo clippy --workspace --all-targets --locked --keep-going
       - name: Unit tests
-        run: SWIFTSCREEN_SAMPLE=$PWD/linux-cpu.bin cargo test --workspace --locked
+        run: SWIFTSCREEN_SAMPLE=$PWD/linux-cpu.bin xvfb-run -a cargo test --workspace --locked
       - name: Build
         run: cargo build --release --locked --workspace --examples --bins
       - uses: actions/cache/save@v4
@@ -81,6 +81,41 @@ jobs:
           path: |
             target/release/examples/motion
             linux-cpu.bin
+
+  desktops:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux Mint 21, 22 and LMDE are made from these.
+        system: ["ubuntu:22.04", "ubuntu:24.04", "debian:12"]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.system }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-installers
+          path: dist
+      - name: Install the packages
+        run: |
+          apt-get update -q >/dev/null
+          apt-get install -qy --no-install-recommends ./dist/*.deb xvfb xdotool x11-utils imagemagick dbus dbus-x11 \
+            libgl1-mesa-dri libegl-mesa0 openbox muffin xfwm4 marco mutter >/dev/null
+      - name: Show a picture on common desktops
+        run: bash installer/linux/test-desktops.sh /usr/bin/swiftscreen-host /usr/bin/swiftscreen-client "$PWD/results" openbox muffin xfwm4 marco mutter
+      - name: Name the results
+        if: always()
+        run: s='${{ matrix.system }}'; echo "NAME=${s/:/-}" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktops-${{ env.NAME }}
+          path: |
+            results/*.png
+            results/*.log
+            results/*.txt
 
   try:
     needs: build

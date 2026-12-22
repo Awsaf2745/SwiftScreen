@@ -15,12 +15,13 @@ extern "C" {
     fn ss_enc_encode(e: *mut Opaque, nv12: *const u8, pts: i64, key: c_int, cb: PacketCb, user: *mut c_void) -> c_int;
     fn ss_enc_bitrate(e: *mut Opaque, bitrate: c_int) -> c_int;
     fn ss_enc_close(e: *mut Opaque);
-    fn ss_dec_open(hardware: c_int, err: *mut c_char, n: usize) -> *mut Opaque;
+    fn ss_dec_open(way: c_int, err: *mut c_char, n: usize) -> *mut Opaque;
     fn ss_dec_name(d: *const Opaque) -> *const c_char;
     fn ss_dec_decode(d: *mut Opaque, data: *const u8, len: usize, pts: i64, cb: FrameCb, user: *mut c_void) -> c_int;
     fn ss_dec_close(d: *mut Opaque);
     fn ss_frame_info(f: *const Opaque, w: *mut c_int, h: *mut c_int, pts: *mut i64);
     fn ss_frame_nv12(f: *const Opaque, out: *mut u8, len: usize) -> c_int;
+    fn ss_frame_make(nv12: *const u8, w: c_int, h: c_int, pts: i64) -> *mut Opaque;
     fn ss_frame_free(f: *mut Opaque);
     fn ss_bgrx_to_nv12(src: *const u8, stride: c_int, y: *mut u8, uv: *mut u8, pitch: c_int, w: c_int, h: c_int);
     fn ss_gl_open(window: u32, err: *mut c_char, n: usize) -> *mut Opaque;
@@ -31,6 +32,8 @@ extern "C" {
     fn ss_gl_present(g: *mut Opaque) -> c_int;
     fn ss_gl_read(g: *mut Opaque, x: c_int, y: c_int, rgba: *mut u8) -> c_int;
     fn ss_gl_path(g: *const Opaque) -> *const c_char;
+    fn ss_gl_about(g: *const Opaque) -> *const c_char;
+    fn ss_gl_mistrust(g: *mut Opaque, f: *const Opaque, wrong: *const Opaque) -> c_int;
     fn ss_gl_close(g: *mut Opaque);
     fn ss_paint_new(w: c_int, h: c_int, scale: f64) -> *mut Opaque;
     fn ss_paint_clear(p: *mut Opaque, rgb: u32);
@@ -52,8 +55,7 @@ fn with_error<T>(f: impl FnOnce(*mut c_char, usize) -> *mut T) -> Result<*mut T,
     let mut e = [0u8; 256];
     let p = f(e.as_mut_ptr() as _, e.len());
     if p.is_null() {
-        let s = CStr::from_bytes_until_nul(&e).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        return Err(if s.is_empty() { "out of memory".into() } else { s });
+        return Err(CStr::from_bytes_until_nul(&e).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
     }
     Ok(p)
 }
@@ -119,10 +121,20 @@ impl Frame {
         (w as u32, h as u32, t as u64)
     }
 
+    /// Copies the picture out of the GPU if it is there.
     pub fn nv12(&self) -> Option<Vec<u8>> {
         let (w, h, _) = self.info();
         let mut v = vec![0; w as usize * h as usize * 3 / 2];
         (unsafe { ss_frame_nv12(self.0, v.as_mut_ptr(), v.len()) } == 0).then_some(v)
+    }
+}
+
+impl Frame {
+    /// A picture that no decoder made, for tests.
+    pub fn from_nv12(nv12: &[u8], (w, h): (u32, u32), pts: u64) -> Option<Self> {
+        assert!(w & 1 == 0 && h & 1 == 0 && nv12.len() >= w as usize * h as usize * 3 / 2);
+        let f = unsafe { ss_frame_make(nv12.as_ptr(), w as _, h as _, pts as i64) };
+        (!f.is_null()).then_some(Self(f))
     }
 }
 
@@ -136,8 +148,12 @@ pub struct VideoDecoder(*mut Opaque);
 unsafe impl Send for VideoDecoder {}
 
 impl VideoDecoder {
-    pub fn new(hardware: bool) -> Result<Self, String> {
-        with_error(|e, n| unsafe { ss_dec_open(hardware as c_int, e, n) }).map(Self)
+    /// The last way to decode, which always works. Lower ones use a GPU.
+    pub const CPU: usize = 9;
+
+    /// Fails with an empty message if there is no such graphics card.
+    pub fn new(way: usize) -> Result<Self, String> {
+        with_error(|e, n| unsafe { ss_dec_open(way as c_int, e, n) }).map(Self)
     }
 
     pub fn name(&self) -> String {
@@ -208,6 +224,14 @@ impl Gl {
         let mut c = [0; 4];
         unsafe { ss_gl_read(self.0, x, y, c.as_mut_ptr()) };
         c
+    }
+    /// The graphics card and driver that draw.
+    pub fn about(&self) -> String {
+        unsafe { CStr::from_ptr(ss_gl_about(self.0)) }.to_string_lossy().into_owned()
+    }
+    /// For tests: whether `shown` in place of `right` would be noticed.
+    pub fn mistrusts(&mut self, right: &Frame, shown: &Frame) -> bool {
+        unsafe { ss_gl_mistrust(self.0, right.0, shown.0) == 1 }
     }
     /// How pictures reach the screen: "GPU", "copied from GPU" or "CPU".
     pub fn path(&self) -> String {

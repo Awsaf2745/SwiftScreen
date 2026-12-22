@@ -1,6 +1,6 @@
 //! The full-screen viewer window: presents in step with the display and
 //! forwards mouse and keyboard.
-use super::decoder::Picture;
+use super::decoder::{use_cpu, Picture};
 use super::Gpu;
 use crate::pacer::Pacer;
 use crate::session::{Connected, End, Session, Shape};
@@ -33,9 +33,14 @@ struct Shared {
     stats: AtomicBool,
     /// Keep a frame in hand to hide network jitter, rather than always showing the newest.
     smooth: bool,
-    hint_until: u64,
+    started: u64,
     scale: f32,
 }
+
+/// How long the keys are explained, and how long a first picture may take
+/// before we say that something seems wrong.
+const HINT_US: u64 = 5_000_000;
+const PATIENCE_US: u64 = 4_000_000;
 
 fn pack(w: u32, h: u32) -> u64 {
     (w as u64) << 32 | h as u64
@@ -127,11 +132,15 @@ impl Renderer {
     fn draw(&mut self, pic: Option<&Picture>, sh: &Shared, size: (u32, u32)) -> Res<()> {
         self.gl.begin(size, if pic.is_some() { 0 } else { 0x15181d });
         if let Some(p) = pic {
-            sh.video.store(pack(p.size.0, p.size.1), Relaxed);
             let r = letterbox(p.size, size);
             if !self.gl.picture(&p.frame, r.left, r.top, r.right - r.left, r.bottom - r.top) {
+                if use_cpu() {
+                    log!("the graphics card's pictures can't be drawn, so the CPU takes over");
+                    return Ok(());
+                }
                 return Err("the picture couldn't be drawn".into());
             }
+            sh.video.store(pack(p.size.0, p.size.1), Relaxed);
             let path = self.gl.path();
             if path != self.path {
                 log!("drawing pictures: {path}");
@@ -159,9 +168,14 @@ impl Renderer {
             );
             self.label(TOP, &s, sh, size, false);
         } else if pic.is_none() {
-            self.label(TOP, &format!("Waiting for {}…", sh.session.host_name), sh, size, false);
+            let name = &sh.session.host_name;
+            let s = match now_us() - sh.started > PATIENCE_US {
+                true => format!("Connected to {name}, but it hasn't sent a picture yet. Is its screen on?"),
+                false => format!("Waiting for {name}…"),
+            };
+            self.label(TOP, &s, sh, size, false);
         }
-        if now_us() < sh.hint_until {
+        if now_us() < sh.started + HINT_US {
             self.label(BOTTOM, "F11: window or full screen     Ctrl+Alt+S: statistics     Ctrl+Alt+Q: disconnect", sh, size, true);
         }
         Ok(())
@@ -176,10 +190,10 @@ impl Renderer {
         while s.alive.load(Relaxed) {
             if s.pictures.lock().unwrap().is_empty() {
                 let signalled = s.signal.wait(250);
-                let hint_over = hint && now_us() >= sh.hint_until;
+                let hint_over = hint && now_us() >= sh.started + HINT_US;
                 hint &= !hint_over;
                 // Nothing new: leave the last image up and use no GPU at all.
-                if !signalled && !hint_over && !sh.stats.load(Relaxed) && drawn {
+                if !signalled && !hint_over && !sh.stats.load(Relaxed) && drawn && current.is_some() {
                     continue;
                 }
             }
@@ -359,6 +373,8 @@ impl View {
     fn run(&mut self) -> Res<()> {
         let session = self.shared.session.clone();
         let slept = asleep_us();
+        // Some systems call the screen off all the time.
+        let was_on = self.x.display_on();
         let mut next_check = Instant::now();
         while session.alive.load(Relaxed) {
             if wake::quitting() {
@@ -370,7 +386,7 @@ impl View {
             }
             if Instant::now() >= next_check {
                 next_check = Instant::now() + Duration::from_secs(1);
-                if asleep_us() > slept + 1_000_000 || !self.x.display_on() {
+                if asleep_us() > slept + 1_000_000 || was_on && !self.x.display_on() {
                     log!("screen off");
                     session.end(End::ScreenOff);
                     break;
@@ -398,6 +414,15 @@ impl View {
         }
         Ok(())
     }
+}
+
+/// OpenGL on the graphics card, or if its driver fails, on the CPU.
+fn open_gl(window: Window) -> Result<Gl, String> {
+    Gl::new(window).or_else(|e| {
+        log!("OpenGL: {e}. Trying without the graphics card.");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        Gl::new(window)
+    })
 }
 
 /// Shows the stream until it ends, and says why it did.
@@ -459,9 +484,10 @@ fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: bool) ->
         video: AtomicU64::new(0),
         stats: AtomicBool::new(stats),
         smooth,
-        hint_until: now_us() + 5_000_000,
+        started: now_us(),
         scale: (dpi / 96.0).clamp(1.0, 4.0),
     });
+    log!("viewer: {}x{} at {},{} on {} at {} Hz, window manager {}", size.0, size.1, at.0, at.1, m.name, m.hz, x.window_manager());
     let keyboard = Keyboard::load(&x)?;
     let _awake = KeepAwake::new();
     session.window.store(window as isize, Relaxed);
@@ -470,7 +496,8 @@ fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: bool) ->
     threads.push(std::thread::spawn(move || {
         boost_thread();
         // OpenGL belongs to the thread that sets it up.
-        let r = Gl::new(window).map_err(Into::into).and_then(|gl| {
+        let r = open_gl(window).map_err(Into::into).and_then(|gl| {
+            log!("drawing with {}", gl.about());
             let vblank = Vblank::new(window)?;
             Renderer { gl, vblank, cursor: None, labels: Default::default(), path: String::new() }.run(&sh)
         });
@@ -499,4 +526,55 @@ fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: bool) ->
     }
     session.pictures.lock().unwrap().clear();
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use swiftscreen_native::Frame;
+
+    /// The left half in one colour and the right half in another, as (Y, Cb, Cr).
+    fn halves(left: [u8; 3], right: [u8; 3]) -> Frame {
+        let (w, h) = (320usize, 180usize);
+        let mut v = vec![0; w * h * 3 / 2];
+        for y in 0..h {
+            v[y * w..][..w / 2].fill(left[0]);
+            v[y * w + w / 2..][..w / 2].fill(right[0]);
+        }
+        for (i, c) in v[w * h..].iter_mut().enumerate() {
+            let side = if i % w < w / 2 { left } else { right };
+            *c = side[1 + i % 2];
+        }
+        Frame::from_nv12(&v, (w as u32, h as u32), 0).unwrap()
+    }
+
+    /// Draws into a real window, so it needs an X server and does nothing without one.
+    #[test]
+    fn draws_the_right_colours() {
+        if std::env::var_os("DISPLAY").is_none() {
+            return;
+        }
+        let x = X::open().unwrap();
+        let w = x.c.generate_id().unwrap();
+        let aux = CreateWindowAux::new().override_redirect(1);
+        x.c.create_window(0, w, x.root, 0, 0, 320, 180, 0, WindowClass::INPUT_OUTPUT, 0, &aux).unwrap();
+        x.c.map_window(w).unwrap();
+        x.c.sync().unwrap();
+        let mut gl = open_gl(w).unwrap();
+        println!("{}", gl.about());
+        let (red, blue) = ([63, 102, 240], [32, 240, 118]);
+        gl.begin((320, 180), 0);
+        assert!(gl.picture(&halves(red, blue), 0, 0, 320, 180));
+        let near = |c: [u8; 4], want: [u8; 3]| c.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 4);
+        let (a, b) = (gl.read(40, 90), gl.read(280, 90));
+        assert!(near(a, [255, 0, 0]) && near(b, [0, 0, 255]), "{a:?} {b:?}");
+        assert_eq!(gl.path(), "CPU");
+        assert!(gl.present());
+        // What the check on pictures from the GPU would say.
+        let (white, black) = ([235, 128, 128], [16, 128, 128]);
+        assert!(!gl.mistrusts(&halves(white, black), &halves(white, black)));
+        assert!(gl.mistrusts(&halves(white, black), &halves(black, black)));
+        assert!(gl.mistrusts(&halves(white, black), &halves(black, white)));
+        assert!(gl.mistrusts(&halves(black, black), &halves([80, 90, 60], [80, 90, 60])));
+    }
 }

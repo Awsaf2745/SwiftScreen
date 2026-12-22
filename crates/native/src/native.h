@@ -17,15 +17,20 @@ int ss_enc_encode(ss_enc *e, const uint8_t *nv12, int64_t pts, int key, ss_packe
 int ss_enc_bitrate(ss_enc *e, int bitrate);
 void ss_enc_close(ss_enc *e);
 
-/* hardware: 0 forces decoding on the CPU */
-ss_dec *ss_dec_open(int hardware, char *err, size_t errlen);
+/* Ways to decode, best first: VA-API on the graphics cards renderD128 to
+ * renderD135, NVIDIA's own decoder, and the CPU. The error text stays empty for
+ * a card that isn't there. */
+enum { SS_DEC_CUDA = 8, SS_DEC_CPU = 9 };
+ss_dec *ss_dec_open(int way, char *err, size_t errlen);
 const char *ss_dec_name(const ss_dec *d);
 int ss_dec_decode(ss_dec *d, const uint8_t *data, size_t len, int64_t pts, ss_frame_cb cb, void *user);
 void ss_dec_close(ss_dec *d);
 
 void ss_frame_info(const ss_frame *f, int *w, int *h, int64_t *pts);
-/* Copies the picture out as NV12; for tests. */
+/* Copies the picture out as NV12. */
 int ss_frame_nv12(const ss_frame *f, uint8_t *out, size_t len);
+/* A picture that no decoder made; for tests. */
+ss_frame *ss_frame_make(const uint8_t *nv12, int w, int h, int64_t pts);
 void ss_frame_free(ss_frame *f);
 
 /* BGRX to NV12, BT.709 limited range, for an even-aligned part of the picture. */
@@ -43,6 +48,11 @@ void ss_gl_draw(ss_gl *g, int slot, float x, float y, float w, float h);
 int ss_gl_present(ss_gl *g);
 int ss_gl_read(ss_gl *g, int x, int y, uint8_t *rgba);
 const char *ss_gl_path(const ss_gl *g);
+/* The graphics card and driver that draw. */
+const char *ss_gl_about(const ss_gl *g);
+/* For tests: 1 if showing the wrong picture instead of the right one would be
+ * noticed, 0 if they look alike. */
+int ss_gl_mistrust(ss_gl *g, const ss_frame *right, const ss_frame *shown);
 void ss_gl_close(ss_gl *g);
 
 /* ---- paint.c ---- */

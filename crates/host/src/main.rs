@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use swiftscreen_core::config::Config;
 use swiftscreen_core::ui::{self, App, Options, Ui, Waker, MUTED, WARN};
-use swiftscreen_core::util::{arg, flag, init_log};
+use swiftscreen_core::util::{arg, flag, log_path, show_file, start_log};
 use swiftscreen_core::{discovery, log, startup, PORT};
 
 const NAME: &str = "SwiftScreen Host";
@@ -162,6 +162,10 @@ impl App for HostApp {
             if ui.button("Done", true) {
                 self.settings = false;
             }
+            ui.space(16.0);
+            if ui.link("Open the log, if something isn't working") {
+                log_path().iter().for_each(|p| show_file(p));
+            }
             return;
         }
         match &st.client {
@@ -197,8 +201,9 @@ fn fail(s: &str) {
 fn main() {
     #[cfg(windows)]
     swiftscreen_core::util::system_dlls_only();
-    if let Some(p) = arg("--log") {
-        init_log(&p);
+    let log_first = arg("--log").is_some();
+    if log_first {
+        start_log("host");
     }
     if let Some(r) = os::run_as_helper() {
         if let Err(e) = r {
@@ -208,6 +213,9 @@ fn main() {
     }
     if !flag("--headless") && !startup::claim(NAME) {
         return;
+    }
+    if !log_first {
+        start_log("host"); // only now, as another running copy would be writing to it
     }
     if let Err(e) = os::start() {
         return fail(&e);

@@ -3,6 +3,7 @@
 #include "native.h"
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_vaapi.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
@@ -229,18 +230,15 @@ struct ss_dec {
     AVFrame *frame;
     AVBufferRef *dev;
     enum AVPixelFormat want;
-    const char *name;
+    char name[160];
 };
 
 static enum AVPixelFormat pick(AVCodecContext *c, const enum AVPixelFormat *list) {
     ss_dec *d = c->opaque;
-    for (const enum AVPixelFormat *p = list; *p != AV_PIX_FMT_NONE; p++)
-        if (*p == d->want) return *p;
-    /* The GPU can't do this stream, so let the CPU. */
-    d->name = "CPU";
-    for (const enum AVPixelFormat *p = list; *p != AV_PIX_FMT_NONE; p++)
-        if (!(av_pix_fmt_desc_get(*p)->flags & AV_PIX_FMT_FLAG_HWACCEL)) return *p;
-    return AV_PIX_FMT_NONE;
+    for (const enum AVPixelFormat *p = list; *p != AV_PIX_FMT_NONE; p++) {
+        if (d->want == AV_PIX_FMT_NONE ? !(av_pix_fmt_desc_get(*p)->flags & AV_PIX_FMT_FLAG_HWACCEL) : *p == d->want) return *p;
+    }
+    return AV_PIX_FMT_NONE; /* the GPU can't do this stream; the caller tries the next way */
 }
 
 void ss_dec_close(ss_dec *d) {
@@ -252,7 +250,12 @@ void ss_dec_close(ss_dec *d) {
     av_free(d);
 }
 
-ss_dec *ss_dec_open(int hardware, char *err, size_t n) {
+static VADisplay display(const ss_dec *d) {
+    const AVHWDeviceContext *c = (const AVHWDeviceContext *)d->dev->data;
+    return ((const AVVAAPIDeviceContext *)c->hwctx)->display;
+}
+
+ss_dec *ss_dec_open(int way, char *err, size_t n) {
     av_log_set_level(AV_LOG_QUIET);
     const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_H264);
     ss_dec *d = av_mallocz(sizeof *d);
@@ -261,26 +264,32 @@ ss_dec *ss_dec_open(int hardware, char *err, size_t n) {
         av_free(d);
         return NULL;
     }
-    d->name = "CPU";
     d->want = AV_PIX_FMT_NONE;
-    if (hardware) {
-        for (int i = 128; i < 136 && !d->dev; i++) {
-            char node[32];
-            snprintf(node, sizeof node, "/dev/dri/renderD%d", i);
-            if (!access(node, R_OK | W_OK) && av_hwdevice_ctx_create(&d->dev, AV_HWDEVICE_TYPE_VAAPI, node, NULL, 0) >= 0) {
-                d->want = AV_PIX_FMT_VAAPI;
-                d->name = "VA-API";
-            }
+    int r = 0;
+    if (way < SS_DEC_CUDA) {
+        char node[32];
+        snprintf(node, sizeof node, "/dev/dri/renderD%d", 128 + way);
+        if (access(node, F_OK)) {
+            av_free(d);
+            return NULL;
         }
-        if (!d->dev && av_hwdevice_ctx_create(&d->dev, AV_HWDEVICE_TYPE_CUDA, NULL, NULL, 0) >= 0) {
-            d->want = AV_PIX_FMT_CUDA;
-            d->name = "NVDEC";
-        }
+        r = access(node, R_OK | W_OK) ? AVERROR(EACCES) : av_hwdevice_ctx_create(&d->dev, AV_HWDEVICE_TYPE_VAAPI, node, NULL, 0);
+        d->want = AV_PIX_FMT_VAAPI;
+        const char *v = r >= 0 ? vaQueryVendorString(display(d)) : NULL;
+        snprintf(d->name, sizeof d->name, "VA-API on renderD%d%s%.110s%s", 128 + way, v ? " (" : "", v ? v : "", v ? ")" : "");
+    } else if (way == SS_DEC_CUDA) {
+        r = av_hwdevice_ctx_create(&d->dev, AV_HWDEVICE_TYPE_CUDA, NULL, NULL, 0);
+        d->want = AV_PIX_FMT_CUDA;
+        snprintf(d->name, sizeof d->name, "NVDEC");
+    } else {
+        snprintf(d->name, sizeof d->name, "CPU");
     }
-    d->c = avcodec_alloc_context3(codec);
-    d->pkt = av_packet_alloc();
-    d->frame = av_frame_alloc();
-    int r = AVERROR(ENOMEM);
+    if (r >= 0) {
+        d->c = avcodec_alloc_context3(codec);
+        d->pkt = av_packet_alloc();
+        d->frame = av_frame_alloc();
+        r = AVERROR(ENOMEM);
+    }
     if (d->c && d->pkt && d->frame) {
         d->c->opaque = d;
         d->c->get_format = pick;
@@ -299,7 +308,7 @@ ss_dec *ss_dec_open(int hardware, char *err, size_t n) {
         r = avcodec_open2(d->c, codec, NULL);
     }
     if (r < 0) {
-        say(err, n, "h264", r);
+        say(err, n, d->name, r);
         ss_dec_close(d);
         return NULL;
     }
@@ -313,6 +322,13 @@ static int drain(ss_dec *d, ss_frame_cb cb, void *user) {
         int r = avcodec_receive_frame(d->c, d->frame);
         if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return 0;
         if (r < 0) return r;
+        /* VA-API works in the background and tells of trouble only here. Waiting
+         * also means that every picture handed on is ready to be drawn. */
+        if (d->frame->format == AV_PIX_FMT_VAAPI &&
+            vaSyncSurface(display(d), (VASurfaceID)(uintptr_t)d->frame->data[3]) != VA_STATUS_SUCCESS) {
+            av_frame_unref(d->frame);
+            return AVERROR(EIO);
+        }
         AVFrame *f = av_frame_alloc();
         if (!f) return AVERROR(ENOMEM);
         av_frame_move_ref(f, d->frame);
@@ -341,6 +357,22 @@ void ss_frame_info(const ss_frame *f, int *w, int *h, int64_t *pts) {
 }
 
 void ss_frame_free(ss_frame *f) { av_frame_free(&f); }
+
+ss_frame *ss_frame_make(const uint8_t *nv12, int w, int h, int64_t pts) {
+    AVFrame *f = av_frame_alloc();
+    if (!f) return NULL;
+    f->format = AV_PIX_FMT_NV12;
+    f->width = w;
+    f->height = h;
+    f->pts = pts;
+    if (av_frame_get_buffer(f, 0) < 0) {
+        av_frame_free(&f);
+        return NULL;
+    }
+    av_image_copy_plane(f->data[0], f->linesize[0], nv12, w, w, h);
+    av_image_copy_plane(f->data[1], f->linesize[1], nv12 + (size_t)w * (size_t)h, w, w, h / 2);
+    return f;
+}
 
 int ss_frame_nv12(const ss_frame *f, uint8_t *out, size_t len) {
     size_t w = (size_t)f->width, h = (size_t)f->height;

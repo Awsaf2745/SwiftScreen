@@ -7,14 +7,16 @@ pub struct Config {
     map: BTreeMap<String, String>,
 }
 
+/// Where the settings are, made if need be.
+pub fn folder() -> PathBuf {
+    let dir = crate::util::arg("--config-dir").map(PathBuf::from).or_else(crate::util::settings_dir).unwrap_or_default();
+    _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 impl Config {
     pub fn load(name: &str) -> Self {
-        let dir = crate::util::arg("--config-dir")
-            .map(PathBuf::from)
-            .or_else(crate::util::settings_dir)
-            .unwrap_or_default();
-        _ = std::fs::create_dir_all(&dir);
-        let path = dir.join(format!("{name}.ini"));
+        let path = folder().join(format!("{name}.ini"));
         let map = std::fs::read_to_string(&path)
             .unwrap_or_default()
             .lines()

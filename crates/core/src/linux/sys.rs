@@ -73,6 +73,23 @@ pub fn boost_thread() {
     }
 }
 
+/// The distribution and desktop, for the log.
+pub fn about() -> String {
+    let os = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let name = os.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("Linux").trim_matches('"').to_owned();
+    let var = |k| std::env::var(k).unwrap_or_else(|_| "unknown".into());
+    format!("{name}, desktop {}, session {}", var("XDG_CURRENT_DESKTOP"), var("XDG_SESSION_TYPE"))
+}
+
+/// Opens a file in whatever the user has for it.
+pub fn show_file(path: &Path) {
+    use std::process::{Command, Stdio};
+    let c = Command::new("xdg-open").arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    if let Ok(mut c) = c {
+        std::thread::spawn(move || c.wait());
+    }
+}
+
 pub fn computer_name() -> String {
     let s = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     let s = s.trim();

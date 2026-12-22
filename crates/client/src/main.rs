@@ -21,7 +21,7 @@ use swiftscreen_core::discovery::{self, Found};
 use swiftscreen_core::link::LinkError;
 use swiftscreen_core::ui::{self, App, Exit, Options, Ui, Waker, MUTED, WARN};
 use swiftscreen_core::ui::WindowId;
-use swiftscreen_core::util::{arg, flag, init_log};
+use swiftscreen_core::util::{arg, flag, log_path, show_file, start_log};
 use swiftscreen_core::{log, startup, PORT};
 
 const NAME: &str = "SwiftScreen Client";
@@ -277,6 +277,10 @@ impl Launcher {
         if ui.button("Done", true) {
             self.settings = false;
         }
+        ui.space(16.0);
+        if ui.link("Open the log, if something isn't working") {
+            log_path().iter().for_each(|p| show_file(p));
+        }
     }
 }
 
@@ -379,12 +383,16 @@ impl App for Launcher {
 fn main() {
     #[cfg(windows)]
     swiftscreen_core::util::system_dlls_only();
-    if let Some(p) = arg("--log") {
-        init_log(&p);
+    let log_first = arg("--log").is_some();
+    if log_first {
+        start_log("client");
     }
     let direct = arg("--connect");
     if direct.is_none() && !startup::claim(NAME) {
         return;
+    }
+    if !log_first {
+        start_log("client"); // only now, as another running copy would be writing to it
     }
     os::start();
     let config = Arc::new(Mutex::new(Config::load("client")));

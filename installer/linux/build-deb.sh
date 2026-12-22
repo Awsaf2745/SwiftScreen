@@ -71,8 +71,8 @@ Version: $version
 Architecture: $arch
 Maintainer: SwiftScreen <swiftscreen@localhost>
 Installed-Size: $(du -sk "$d/usr" | cut -f1)
-Depends: $deps, fonts-dejavu-core | fonts-noto-core | fonts-ubuntu | ttf-mscorefonts-installer$extra
-Recommends: va-driver-all | va-driver, libnotify-bin
+Depends: $deps, va-driver-all | va-driver, fonts-dejavu-core | fonts-noto-core | fonts-ubuntu | ttf-mscorefonts-installer$extra
+Recommends: libnotify-bin, xdg-utils
 Section: net
 Priority: optional
 Description: $summary

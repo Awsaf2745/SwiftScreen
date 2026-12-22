@@ -10,7 +10,7 @@ use swiftscreen_core::config::{hex, unhex, Config};
 use swiftscreen_core::crypto::{Opener, Sealer};
 use swiftscreen_core::link::{self, LinkError, LinkReader, LinkWriter};
 use swiftscreen_core::log;
-use swiftscreen_core::util::{boost_thread, computer_name, now_us, Signal, Sleeper};
+use swiftscreen_core::util::{boost_thread, computer_name, log_all, now_us, Signal, Sleeper};
 use swiftscreen_core::video::{Frame, Reassembler, Request};
 use swiftscreen_core::wire::{Control, Datagram};
 
@@ -122,6 +122,7 @@ pub fn connect(addr: SocketAddr, pin: Option<&str>, want: (u32, u32, u32), confi
         c.set(&format!("addr.{}", hex(&link.peer_id)), addr);
     }
     link.reader.set_timeout(None);
+    log!("connected to {} at {addr}, asking for {}x{} at {} Hz", link.peer_name, want.0, want.1, want.2);
     let udp = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
     link::tune_udp(&udp);
     udp.connect(addr)?;
@@ -273,7 +274,7 @@ impl Session {
     fn housekeeping(&self) {
         let sleeper = Sleeper::new();
         let (mut next_ping, mut next_report) = (0, now_us() + 500_000);
-        let (mut received, mut lost) = (0, 0);
+        let (mut received, mut lost, mut reports) = (0, 0, 0u32);
         let mut last_report = now_us();
         while self.alive.load(Relaxed) {
             let now = now_us();
@@ -285,7 +286,15 @@ impl Session {
                 }
                 self.send(&Datagram::Ping { sent_us: now });
                 if now.saturating_sub(self.last_pong.load(Relaxed)) > 6_000_000 {
-                    self.end(End::Lost("The connection to the host was lost.".into()));
+                    self.end(if self.clock.load(Relaxed) == 0 {
+                        // Not one answer since the start, so it's blocked rather than lost.
+                        End::Problem(format!(
+                            "{} accepted the connection, but no video gets through. A firewall is probably blocking it: allow SwiftScreen Host there, for UDP too.",
+                            self.host_name
+                        ))
+                    } else {
+                        End::Lost("The connection to the host was lost.".into())
+                    });
                     return;
                 }
             }
@@ -320,11 +329,14 @@ impl Session {
                     rtt_ms: self.rtt.load(Relaxed) as f32 / 1000.0,
                     loss: dl as f32 / (dr + dl).max(1) as f32,
                 };
-                log!(
-                    "shown {:.0} decoded {:.0} fps, {:.1} Mbps, delay {:.1} (max {:.1}) ms, rtt {:.2} ms, loss {:.2}%, skipped {}",
-                    rep.fps, rep.decoded, rep.mbps, rep.delay_ms, rep.delay_max_ms, rep.rtt_ms, rep.loss * 100.0,
-                    c.late.swap(0, Relaxed)
-                );
+                let late = c.late.swap(0, Relaxed);
+                reports += 1;
+                if log_all() || reports <= 6 || reports % 60 == 0 {
+                    log!(
+                        "shown {:.0} decoded {:.0} fps, {:.1} Mbps, delay {:.1} (max {:.1}) ms, rtt {:.2} ms, loss {:.2}%, skipped {late}",
+                        rep.fps, rep.decoded, rep.mbps, rep.delay_ms, rep.delay_max_ms, rep.rtt_ms, rep.loss * 100.0
+                    );
+                }
                 _ = self.writer.send(&Control::Stats {
                     loss: (rep.loss * 1000.0) as u16,
                     fps: rep.fps.round() as u16,
@@ -369,7 +381,14 @@ impl Session {
             need_key = false;
             let r = decoder.as_mut().unwrap().decode(&f.data, f.captured_us, |p| {
                 self.counters.decoded.fetch_add(1, Relaxed);
-                self.pictures.lock().unwrap().push_back(p);
+                let mut q = self.pictures.lock().unwrap();
+                // Decoders have only so many pictures to lend.
+                while q.len() >= 6 {
+                    q.pop_front();
+                    self.counters.late.fetch_add(1, Relaxed);
+                }
+                q.push_back(p);
+                drop(q);
                 self.redraw();
             });
             if let Err(e) = r {

@@ -213,6 +213,17 @@ impl Ui<'_> {
         hit
     }
 
+    /// A small text to click, for things few people need.
+    pub fn link(&mut self, s: &str) -> bool {
+        let (w, h) = self.p.measure(s, 12.5, false);
+        let r = (self.x, self.y, w, h);
+        self.y += h;
+        let (hover, focused, hit) = self.control(r);
+        self.text_at(s, r.0, r.1, 4000.0, 12.5, false, if hover { TEXT } else { ACCENT });
+        self.outline(r, focused);
+        hit
+    }
+
     /// Row of mutually exclusive options.
     pub fn choice(&mut self, options: &[&str], selected: &mut usize) -> bool {
         let r = (self.x, self.y, self.right - self.x, 34.0);

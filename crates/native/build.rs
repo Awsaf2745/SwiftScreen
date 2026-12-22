@@ -10,7 +10,7 @@ fn main() {
     // The pixel conversion relies on the compiler vectorizing it.
     build.opt_level(3);
     let mut found = vec![];
-    for lib in ["libavcodec", "libavutil", "egl", "glesv2", "x11", "pangocairo", "cairo"] {
+    for lib in ["libavcodec", "libavutil", "libva", "egl", "glesv2", "x11", "pangocairo", "cairo"] {
         // Link lines come out after our own object files, which is the order the linker needs.
         found.push(pkg_config::Config::new().cargo_metadata(false).probe(lib).unwrap_or_else(|e| panic!("{e}")));
     }
