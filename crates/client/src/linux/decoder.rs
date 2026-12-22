@@ -1,9 +1,8 @@
 //! H.264 decoding, on the GPU where possible.
-use super::Gpu;
+use super::{Gpu, ONLY_CPU};
 use crate::player::Picture;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use swiftscreen_core::log;
-use swiftscreen_core::util::flag;
 use swiftscreen_native::{Frame, VideoDecoder};
 
 /// The way of decoding to try next. Ways that turned out not to work on this PC
@@ -29,8 +28,7 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn new(_: &Gpu) -> Result<Self, String> {
-        // `--cpu` helps to tell a graphics driver's fault from ours.
-        let first = if flag("--cpu") { VideoDecoder::CPU } else { WAY.load(Relaxed) };
+        let first = if ONLY_CPU.load(Relaxed) { VideoDecoder::CPU } else { WAY.load(Relaxed) };
         let mut last = String::from("no decoder");
         for way in first..=VideoDecoder::CPU {
             match VideoDecoder::new(way) {

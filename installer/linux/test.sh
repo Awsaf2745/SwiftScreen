@@ -43,14 +43,19 @@ check "the viewer closes when asked" "! kill -0 $c 2>/dev/null && grep -q 'finis
 until_true "grep -q 'client gone' host.log" 20
 check "the host notices" "grep -q 'client gone' host.log"
 # It must always count as the user's wish, or the client would reconnect by itself.
+# On the way, two and three do without the graphics card.
 here=0
 for i in 1 2 3 4 5; do
-    DISPLAY=:72 "$client" --connect 127.0.0.1 --config-dir "$out/c" --log "again$i.log" & c=$!; pids+=("$c")
+    case $i in 2) how=--cpu;; 4) how=--gpu;; *) how=;; esac
+    # shellcheck disable=SC2086
+    DISPLAY=:72 "$client" --connect 127.0.0.1 $how --config-dir "$out/c" --log "again$i.log" & c=$!; pids+=("$c")
     until_true "grep -q 'shown [1-9]' again$i.log 2>/dev/null" 40
     DISPLAY=:72 xdotool key ctrl+alt+q; until_true "! kill -0 $c 2>/dev/null" 12
     grep -q "finished: Here" "again$i.log" && here=$((here + 1))
 done
 check "leaving on purpose is never taken for a lost connection ($here of 5)" "[ $here = 5 ]"
+check "--cpu is remembered until --gpu" "[ \"\$(grep -l 'leaving the graphics card alone' again?.log | xargs)\" = 'again2.log again3.log' ]"
+check "and shows pictures too" "grep -q 'shown [1-9]' again2.log && grep -q 'shown [1-9]' again3.log"
 
 # Paired now: no PIN needed, and lost packets are recovered.
 DISPLAY=:72 "$client" --connect 127.0.0.1 --window --drop 3 --config-dir "$out/c" --log client2.log & c=$!; pids+=("$c")

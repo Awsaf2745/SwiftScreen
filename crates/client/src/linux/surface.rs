@@ -59,11 +59,21 @@ impl Vblank {
     }
 }
 
+/// Has Mesa do OpenGL on the CPU from now on. NVIDIA's own OpenGL can't do that,
+/// and is passed over if nothing has been drawn yet.
+pub fn draw_on_cpu() {
+    std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+    let mesa = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+    if std::path::Path::new(mesa).exists() {
+        std::env::set_var("__EGL_VENDOR_LIBRARY_FILENAMES", mesa);
+    }
+}
+
 /// OpenGL on the graphics card, or if its driver fails, on the CPU.
 pub fn open_gl(window: Window) -> Result<Gl, String> {
     Gl::new(window).or_else(|e| {
         log!("OpenGL: {e}. Trying without the graphics card.");
-        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        draw_on_cpu();
         Gl::new(window)
     })
 }

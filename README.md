@@ -153,8 +153,9 @@ Both apps write down what they do. *Open the log* in their settings shows it; th
 `host.log` and `client.log` in the folders above. The client's log says how it decodes and draws,
 and which ways it gave up on.
 
-- **Connected, but no picture on Linux:** quit the client, then start `swiftscreen-client --cpu`
-  from a terminal. If that helps, the graphics driver is at fault, and the log says where.
+- **Connected, but no picture on Linux:** in a terminal, run `swiftscreen-client --quit` and then
+  `swiftscreen-client --cpu`. From then on the client leaves the graphics card alone, also after
+  the next sign-in. If that helps, the card's driver is at fault. `--gpu` goes back.
 - **The host isn't in the list:** both have to be in the same network. Guest networks often keep
   devices apart. You can also type the host's address.
 - **Nothing happens on a Mac after an update:** look at the host's window; a permission is probably

@@ -6,10 +6,14 @@ mod view;
 pub use crate::player::Picture;
 pub use decoder::Decoder;
 pub use surface::Surface;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
+use swiftscreen_core::config::Config;
+use swiftscreen_core::log;
 use swiftscreen_core::os::wake;
 use swiftscreen_core::os::x::{Monitor, Res, X};
 use swiftscreen_core::ui::WindowId;
+use swiftscreen_core::util::flag;
 pub use view::run;
 
 pub const AUTOSTART: &str = "Start when I sign in";
@@ -21,8 +25,23 @@ pub const NETWORK_HINT: &str = "";
 #[derive(Clone)]
 pub struct Gpu;
 
+/// Whether to leave the graphics card alone, because its driver is at fault.
+static ONLY_CPU: AtomicBool = AtomicBool::new(false);
+
 pub fn start() {
     wake::quit_on_signals();
+    // Either one holds from then on, as the app is mostly started at sign-in.
+    let mut c = Config::load("client");
+    for (name, on) in [("--cpu", 1), ("--gpu", 0)] {
+        if flag(name) {
+            c.set("cpu", on);
+        }
+    }
+    if c.number("cpu", 0) != 0 {
+        log!("leaving the graphics card alone, until started with --gpu");
+        ONLY_CPU.store(true, Relaxed);
+        surface::draw_on_cpu();
+    }
 }
 
 pub fn stop() {}
