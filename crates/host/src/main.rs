@@ -186,6 +186,7 @@ fn fail(s: &str) {
 }
 
 fn main() {
+    swiftscreen_core::util::system_dlls_only();
     if let Some(p) = arg("--log") {
         init_log(&p);
     }

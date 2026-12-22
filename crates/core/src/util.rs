@@ -126,3 +126,15 @@ pub fn arg(name: &str) -> Option<String> {
 pub fn flag(name: &str) -> bool {
     std::env::args().skip(1).any(|a| a == name)
 }
+
+/// Keeps DLLs that Windows components load later from being picked up out of
+/// the app's own folder. The linker flag in `.cargo/config.toml` covers the
+/// ones loaded before `main`. Call this first.
+pub fn system_dlls_only() {
+    use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    // Direct3D pulls in dxgi.dll without our linker flag. Importing it ourselves
+    // means the System32 copy is already loaded by then.
+    std::hint::black_box(CreateDXGIFactory1::<IDXGIFactory1> as unsafe fn() -> _);
+    unsafe { _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}

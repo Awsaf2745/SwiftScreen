@@ -1,0 +1,8 @@
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+  # Build the Visual C++ runtime in, so PCs without the redistributable work.
+  "-C", "target-feature=+crt-static",
+  # Load DLLs only from System32. Otherwise a stray winmm.dll or dxgi.dll in the
+  # folder the app was copied to (game mods and cracks ship these) gets loaded.
+  "-C", "link-arg=/DEPENDENTLOADFLAG:0x800",
+]
