@@ -21,19 +21,22 @@ until_true "nc -z 127.0.0.1 47800" 40
 until_true "grep -q 'shown [1-9]' client.log 2>/dev/null" 80
 screens | tee during.txt
 check "a second display appears" "[ \$(grep -c '' during.txt) = \$((\$(grep -c '' before.txt) + 1)) ] && grep -q 'vendor 21331' during.txt"
-"$helper" motion 40 2 & pids+=($!)
+check "and changes nothing about the first" "[ \"\$(grep -v 'vendor 21331' during.txt)\" = \"\$(cat before.txt)\" ]"
+"$helper" motion 40 2 >motion.txt & pids+=($!)
 sleep 8
 screencapture -x -D1 main.png; screencapture -x -D2 second.png
-echo "      median $(median client.log) fps of 60; $(grep -o 'encoding with.*' host.log | tail -1); $(grep -o 'decoding .*' client.log | tail -1); $(grep -o 'drawing with.*' client.log)"
+echo "      median $(median client.log) fps of $(tail -1 motion.txt); $(grep -o 'encoding with.*' host.log | tail -1); $(grep -o 'decoding .*' client.log | tail -1); $(grep -o 'drawing with.*' client.log)"
 check "pictures arrive and are shown" "[ '$(median client.log || echo 0)' -ge 25 ]"
 diff=$("$helper" compare main.png second.png); echo "      difference $diff"
 check "the client shows what is on the second display" "[ ${diff%% *} -le 6 ]"
 
-# The pointer: a quarter across and three quarters down is the same spot over there.
-read -r _ x y w hh _ < before.txt
+# The pointer: a quarter across the picture and three quarters down is the same
+# spot over there. The picture is in the middle, as large as it fits.
+read -r _ x y w hh _ < <(grep -v 'vendor 21331' during.txt)
 read -r _ x2 y2 w2 h2 _ < <(grep 'vendor 21331' during.txt)
-"$helper" move $((x + w / 4)) $((y + hh * 3 / 4)); sleep 0.7
-at=$("$helper" where); echo "      the mouse is at $at"
+spot=$(awk "BEGIN{k=$w/$w2; if ($hh/$h2<k) k=$hh/$h2; printf \"%d %d\", $x+($w-$w2*k)/2+$w2*k/4, $y+($hh-$h2*k)/2+$h2*k*3/4}")
+"$helper" move $spot; sleep 0.7
+at=$("$helper" where); echo "      the mouse was moved to $spot and is at $at"
 check "the pointer lands on the same spot" "[ \$((${at% *} - ($x2 + $w2 / 4))) -ge -2 ] && [ \$((${at% *} - ($x2 + $w2 / 4))) -le 2 ] && [ \$((${at#* } - ($y2 + $h2 * 3 / 4))) -ge -2 ] && [ \$((${at#* } - ($y2 + $h2 * 3 / 4))) -le 2 ]"
 screencapture -x -D1 pointer.png
 "$helper" leave; until_true "! kill -0 $c 2>/dev/null" 20
@@ -60,9 +63,9 @@ fi
 check "pairing secrets are private" "[ \$(stat -f %Lp c/client.ini) = 600 ]"
 
 # The app windows, drawn and closed.
-"$host" --config-dir "$out/h2" --log host3.log & h=$!; pids+=("$h"); sleep 3
+"$host" --config-dir "$out/h2" --log host3.log & h=$!; pids+=("$h"); sleep 1.5
 screencapture -x -D1 host-window.png
-"$client" --config-dir "$out/c3" --log client3.log & c=$!; pids+=("$c"); sleep 5
+"$client" --config-dir "$out/c3" --log client3.log & c=$!; pids+=("$c"); sleep 1.5
 screencapture -x -D1 client-window.png
 "$client" --config-dir "$out/c3" --quit; "$host" --config-dir "$out/h2" --quit
 check "--quit closes them" "! kill -0 $c 2>/dev/null && ! kill -0 $h 2>/dev/null"

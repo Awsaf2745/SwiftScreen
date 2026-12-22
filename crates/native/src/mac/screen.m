@@ -83,6 +83,39 @@ static void choose(CGDirectDisplayID id, int w, int h, int hz, bool dense) {
     if (best) CGDisplaySetDisplayMode(id, best, NULL);
 }
 
+/* The active displays with their modes. */
+static NSArray<NSArray *> *modes_now(void) {
+    NSMutableArray *all = [NSMutableArray new];
+    CGDirectDisplayID ids[32];
+    uint32_t n = 0;
+    if (CGGetActiveDisplayList(32, ids, &n) != kCGErrorSuccess) return all;
+    for (uint32_t i = 0; i < n; i++) {
+        CGDisplayModeRef m = CGDisplayCopyDisplayMode(ids[i]);
+        if (m) [all addObject:@[ @(ids[i]), CFBridgingRelease(m) ]];
+    }
+    return all;
+}
+
+/* macOS keeps the resolutions for each set of displays, so another one may
+ * change those that were there. They should stay as they were. */
+static bool put_back(NSArray<NSArray *> *before) {
+    CGDisplayConfigRef c = NULL;
+    for (NSArray *d in before) {
+        CGDirectDisplayID id = [d[0] unsignedIntValue];
+        CGDisplayModeRef was = (__bridge CGDisplayModeRef)d[1], is = CGDisplayCopyDisplayMode(id);
+        if (!is) continue;
+        bool same = CGDisplayModeGetWidth(was) == CGDisplayModeGetWidth(is) && CGDisplayModeGetHeight(was) == CGDisplayModeGetHeight(is) &&
+                    CGDisplayModeGetPixelWidth(was) == CGDisplayModeGetPixelWidth(is) &&
+                    CGDisplayModeGetPixelHeight(was) == CGDisplayModeGetPixelHeight(is) &&
+                    fabs(CGDisplayModeGetRefreshRate(was) - CGDisplayModeGetRefreshRate(is)) < 0.5;
+        CGDisplayModeRelease(is);
+        if (same || (!c && CGBeginDisplayConfiguration(&c) != kCGErrorSuccess)) continue;
+        CGConfigureDisplayWithDisplayMode(c, id, was, NULL);
+    }
+    // For good, so that macOS gets it right by itself the next time.
+    return c && CGCompleteDisplayConfiguration(c, kCGConfigurePermanently) == kCGErrorSuccess;
+}
+
 void *sm_extra_open(int w, int h, int hz, uint32_t *id, char *err, size_t errlen) {
     @autoreleasepool {
         Class D = NSClassFromString(@"CGVirtualDisplayDescriptor"), V = NSClassFromString(@"CGVirtualDisplay");
@@ -110,6 +143,7 @@ void *sm_extra_open(int w, int h, int hz, uint32_t *id, char *err, size_t errlen
         // Which of these there is depends on the version.
         if ([d respondsToSelector:@selector(setSerialNum:)]) d.serialNum = serial;
         if ([d respondsToSelector:@selector(setSerialNumber:)]) d.serialNumber = serial;
+        NSArray *before = modes_now();
         CGVirtualDisplay *v = [[V alloc] initWithDescriptor:d];
         CGVirtualDisplaySettings *s = [[S alloc] init];
         s.hiDPI = dense;
@@ -142,6 +176,7 @@ void *sm_extra_open(int w, int h, int hz, uint32_t *id, char *err, size_t errlen
             return NULL;
         }
         choose(*id, w, h, hz, dense);
+        for (int i = 0; i < 4 && !put_back(before); i++) usleep(80000);
         return (void *)CFBridgingRetain(v);
     }
 }

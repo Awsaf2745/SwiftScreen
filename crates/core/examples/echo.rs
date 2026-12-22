@@ -46,8 +46,9 @@ fn main() {
         input::mouse(Mouse::Moved, 0, (middle.0 - d, middle.1), (10.0, 0.0), 0, 0);
         std::thread::sleep(Duration::from_millis(50));
     }
-    let got = collect(200);
+    let got = collect(400);
     check("the mouse moves over it".into(), got.iter().any(|e| matches!(e, Event::Move { .. })), &got);
+    println!("      {got:?}");
     let p = native::pointer();
     check(format!("the pointer is at {p:?}"), (p.0 - middle.0).abs() + (p.1 - middle.1).abs() < 2.0, &[]);
     input::mouse(Mouse::Pressed, 0, middle, (0.0, 0.0), 1, 0);

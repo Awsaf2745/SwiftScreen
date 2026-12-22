@@ -85,7 +85,8 @@ static int pixel(double v, double k) { return (int)lround(v * k); }
     sm_push((sm_event){.kind = kind, .code = code, .down = down, .x = p.x * k, .y = p.y * k});
 }
 - (void)mouseMoved:(NSEvent *)e {
-    [self tell:SM_MOVE of:e code:0 down:0];
+    // While we have the keyboard, these come from anywhere on the desktop.
+    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) [self tell:SM_MOVE of:e code:0 down:0];
 }
 - (void)mouseDragged:(NSEvent *)e {
     [self tell:SM_MOVE of:e code:0 down:0];
@@ -154,7 +155,7 @@ static int pixel(double v, double k) { return (int)lround(v * k); }
         [self raise:NSApp.active];
     }
     [self makeFirstResponder:self.video];
-    [self windowDidChangeScreen:nil];
+    [self noteScreen];
 }
 
 /* Over the menu bar, but only while nobody works in another app. */
@@ -165,9 +166,12 @@ static int pixel(double v, double k) { return (int)lround(v * k); }
 - (void)screensChanged:(NSNotification *)n {
     if (!self.windowed) [self arrange:self.screen ?: NSScreen.screens.firstObject];
 }
-- (void)windowDidChangeScreen:(NSNotification *)n {
+- (void)noteScreen {
     NSNumber *number = self.screen.deviceDescription[@"NSScreenNumber"];
     if (number) atomic_store(&shown_on, number.unsignedIntValue);
+}
+- (void)windowDidChangeScreen:(NSNotification *)n {
+    [self noteScreen];
 }
 - (void)windowDidChangeOcclusionState:(NSNotification *)n {
     if (self.occlusionState & NSWindowOcclusionStateVisible) self.seen = YES;
@@ -224,6 +228,7 @@ void *sm_view_open(const char *title, int windowed) {
         viewer.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
         viewer.animationBehavior = NSWindowAnimationBehaviorNone;
         viewer.contentMinSize = NSMakeSize(320, 180);
+        viewer.acceptsMouseMovedEvents = YES;
         viewer.windowed = windowed != 0;
         SMVideo *v = [SMVideo new];
         v.wantsLayer = YES;
@@ -572,13 +577,14 @@ int sm_gpu_present(sm_gpu *p) {
         [g->pass endEncoding];
         if (g->drawable) [g->commands presentDrawable:g->drawable];
         NSArray *busy = g->keep;
-        [g->commands addCompletedHandler:^(id<MTLCommandBuffer> b) {
+        id<MTLCommandBuffer> now = g->commands;
+        [now addCompletedHandler:^(id<MTLCommandBuffer> b) {
             (void)busy;
             if (b.status == MTLCommandBufferStatusError) atomic_fetch_add(&g->failed, 1);
             else atomic_store(&g->failed, 0);
         }];
-        [g->commands commit];
-        if (g->target) [g->commands waitUntilCompleted];
+        [now commit];
+        if (g->target) [now waitUntilCompleted];
         g->keep = [NSMutableArray new];
         g->pass = nil;
         g->commands = nil;

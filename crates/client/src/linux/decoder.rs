@@ -125,11 +125,9 @@ fn compare(got: &Frame, good: &Frame, even_if_flat: bool) -> Option<bool> {
 mod tests {
     use super::*;
 
-    /// Plays a stream made by the Windows host's NVIDIA encoder and checks the
-    /// colours. See `sample_for_other_systems` in the host for the picture.
-    #[test]
-    fn decodes_what_windows_encodes() {
-        let file = include_bytes!("../../../../tests/windows-nvenc.bin");
+    /// Plays a stream made by another system's host and checks the colours. See
+    /// `sample_for_other_systems` in the Windows host for the picture.
+    fn play(file: &[u8]) {
         crate::sample::check(file, |frames| {
             let mut d = VideoDecoder::new(VideoDecoder::CPU).unwrap();
             let mut last = None;
@@ -147,6 +145,16 @@ mod tests {
             let (w, h, _) = p.info();
             (w, h, p.nv12().unwrap())
         });
+    }
+
+    #[test]
+    fn decodes_what_windows_encodes() {
+        play(include_bytes!("../../../../tests/windows-nvenc.bin"));
+    }
+
+    #[test]
+    fn decodes_what_macs_encode() {
+        play(include_bytes!("../../../../tests/mac-videotoolbox.bin"));
     }
 
     /// Plain grey, with a bright block if `block` is set.

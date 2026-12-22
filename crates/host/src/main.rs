@@ -293,8 +293,10 @@ fn main() {
     }
     if let Some(src) = arg("--source") {
         // "main", or a GDI name such as \\.\DISPLAY2
-        *host.source.lock().unwrap() =
-            os::monitors().into_iter().find(|m| m.device == src || src == "main" && m.primary).map(|m| m.device);
+        match os::monitors().into_iter().find(|m| m.device == src || src == "main" && m.primary) {
+            Some(m) => *host.source.lock().unwrap() = Some(m.device),
+            None => return fail(&format!("There is no display called {src}.")),
+        }
     }
     if flag("--headless") {
         os::wait_for_quit();

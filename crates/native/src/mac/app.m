@@ -1,4 +1,5 @@
 /* The app itself: its events, its window, its menus and its menu bar icon. */
+#import <QuartzCore/QuartzCore.h>
 #import <pthread.h>
 #import <stdatomic.h>
 #include "mac.h"
@@ -130,7 +131,7 @@ int sm_next(sm_event *out, int ms) {
     sm_push((sm_event){.kind = kind, .down = down, .x = p.x, .y = p.y});
 }
 - (void)mouseMoved:(NSEvent *)e {
-    [self tell:SM_MOVE of:e down:0];
+    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil], self.bounds)) [self tell:SM_MOVE of:e down:0];
 }
 - (void)mouseDragged:(NSEvent *)e {
     [self tell:SM_MOVE of:e down:0];
@@ -298,6 +299,7 @@ void sm_window_open(int w, int h) {
         win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         win.backgroundColor = [NSColor colorWithSRGBRed:0x15 / 255.0 green:0x18 / 255.0 blue:0x1d / 255.0 alpha:1];
         win.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenNone;
+        win.acceptsMouseMovedEvents = YES;
         SMPanel *p = [SMPanel new];
         p.wantsLayer = YES;
         win.contentView = p;
@@ -332,7 +334,15 @@ double sm_window_scale(void) {
 void sm_window_paint(ss_paint *p) {
     @autoreleasepool {
         app.panel.image = CFBridgingRelease(sm_paint_image(p));
-        app.panel.needsDisplay = YES;
+        if (getenv("SS_PAINT_OLD")) { // DIAGNOSIS
+            app.panel.needsDisplay = YES;
+            return;
+        }
+        [CATransaction begin];
+        CATransaction.disableActions = YES;
+        app.panel.layer.contents = app.panel.image;
+        [CATransaction commit];
+        [CATransaction flush];
     }
 }
 

@@ -26,6 +26,8 @@ struct View {
     keyboard: Keyboard,
     hidden_cursor: Cursor,
     cursor_hidden: bool,
+    /// When to see whether the window really fills the screen.
+    check_full: Option<Instant>,
 }
 
 impl View {
@@ -34,12 +36,24 @@ impl View {
         self.x.ask_wm(self.window, a._NET_WM_STATE, [how, a._NET_WM_STATE_FULLSCREEN, 0, 1, 0])
     }
 
+    /// A window manager can miss what a window wants to be when it appears.
+    fn insist_on_full_screen(&self) -> Res<()> {
+        let a = &self.x.atoms;
+        let r = self.x.c.get_property(false, self.window, a._NET_WM_STATE, AtomEnum::ATOM, 0, 64)?.reply()?;
+        if !r.value32().is_some_and(|mut v| v.any(|s| s == a._NET_WM_STATE_FULLSCREEN)) {
+            log!("the window doesn't fill the screen yet, asking again");
+            self.fullscreen(1)?;
+        }
+        Ok(())
+    }
+
     /// Returns false once the user wants to leave.
     fn key(&mut self, e: &KeyPressEvent, down: bool) -> Res<bool> {
         let state = u16::from(e.state);
         let sym = self.keyboard.sym(e.detail, state & 0x6000); // the group, but no modifiers
         if sym == key::F11 {
             if down {
+                self.check_full = None;
                 self.fullscreen(2)?;
             }
             return Ok(true);
@@ -115,6 +129,10 @@ impl View {
                     log!("screen off");
                     session.end(End::ScreenOff);
                     break;
+                }
+                if self.check_full.is_some_and(|t| Instant::now() >= t) {
+                    self.check_full = None;
+                    self.insist_on_full_screen()?;
                 }
                 // The host's cursor is drawn in the picture instead of ours.
                 let hide = self.shared.has_picture();
@@ -196,7 +214,8 @@ fn view(connected: Connected, smooth: bool, windowed: bool, stats: bool) -> Res<
     session.window.store(window as isize, Relaxed);
     let player = Player::start(connected, &shared, move || Surface::open(window));
     let input = Input::new(&shared);
-    let mut view = View { x, window, shared, input, scale, keyboard, hidden_cursor, cursor_hidden: false };
+    let check_full = (!windowed).then(|| Instant::now() + Duration::from_millis(900));
+    let mut view = View { x, window, shared, input, scale, keyboard, hidden_cursor, cursor_hidden: false, check_full };
     let r = view.run();
     view.input.release_all();
     player.finish();

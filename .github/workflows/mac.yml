@@ -87,6 +87,19 @@ jobs:
             cat ~/Library/Application\ Support/SwiftScreen/$(echo $k | tr HC hc).log || true; ls ~/Library/LaunchAgents
           done
           exit ${bad:-0}
+      # Only until it's clear why the app's window can stay empty.
+      - name: Diagnose
+        if: success() || failure()
+        run: |
+          c="/Applications/SwiftScreen Client.app/Contents/MacOS/swiftscreen-client"
+          for way in old new; do
+            if [ $way = old ]; then export SS_PAINT_OLD=1; else unset SS_PAINT_OLD; fi
+            "$c" --config-dir "$PWD/results/d-$way" --log "$PWD/results/d-$way.log" & p=$!
+            for t in 1 2 3; do sleep 1; screencapture -x -D1 results/paint-$way-$t.png; done
+            sample $p 1 -file results/sample-$way.txt >/dev/null 2>&1 || true
+            "$c" --config-dir "$PWD/results/d-$way" --quit
+          done
+          cargo run --locked -p swiftscreen-core --example rate -- "$PWD/try"
       - name: Run host and client together
         if: success() || failure()
         run: bash installer/mac/test.sh "$PWD/try" "$PWD/results"

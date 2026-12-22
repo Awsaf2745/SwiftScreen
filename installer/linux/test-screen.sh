@@ -34,7 +34,7 @@ Section "Screen"
 EndSection
 EOF
 Xorg :73 -config "$out/xorg.conf" -logfile "$out/xorg.log" -noreset -nolisten tcp >xorg.err 2>&1 & pids+=($!)
-Xvfb :74 -screen 0 1280x720x24 -nolisten tcp >/dev/null 2>&1 & pids+=($!)
+Xvfb :74 -screen 0 1280x720x24 -noreset -nolisten tcp >/dev/null 2>&1 & pids+=($!)
 if ! until_true "[ -S /tmp/.X11-unix/X73 ] && [ -S /tmp/.X11-unix/X74 ]" 40; then tail -20 xorg.log xorg.err; exit 1; fi
 sleep 1
 DISPLAY=:73 openbox >/dev/null 2>&1 & pids+=($!)

@@ -187,7 +187,7 @@ mod tests {
         });
     }
 
-    /// Both need a graphics card: `cargo test -p swiftscreen-client plays -- --ignored`
+    /// All need a graphics card: `cargo test -p swiftscreen-client plays -- --ignored`
     #[test]
     #[ignore]
     fn plays_what_windows_encodes() {
@@ -198,6 +198,13 @@ mod tests {
     #[test]
     #[ignore]
     fn plays_what_linux_encodes() {
-        play(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/linux-cpu.bin")).unwrap());
+        play(include_bytes!("../../../../tests/linux-cpu.bin"));
+    }
+
+    /// Made by the Mac host's test, there too.
+    #[test]
+    #[ignore]
+    fn plays_what_macs_encode() {
+        play(include_bytes!("../../../../tests/mac-videotoolbox.bin"));
     }
 }

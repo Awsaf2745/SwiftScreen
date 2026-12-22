@@ -1,24 +1,49 @@
 // Small helpers for test.sh:
-//   motion <seconds> <display>   shows a window that changes 60 times a second
+//   motion <seconds> <display>   shows a window that changes as often as the display can
 //   screens                      lists the displays
 //   where                        prints the mouse's position
 //   move <x> <y>                 moves the mouse there
 //   leave                        presses Control+Option+Q
-//   compare <a.png> <b.png>      prints how much they differ, from 0 to 255
+//   compare <a.png> <b.png>      prints how much they differ, from 0 to 255; b is
+//                                expected in the middle of a, as large as it fits
 import AppKit
 
 let args = Array(CommandLine.arguments.dropFirst())
 func number(_ i: Int) -> Double { i < args.count ? Double(args[i]) ?? 0 : 0 }
 
-/// The picture's red, green and blue at 160 by 90.
-func small(_ path: String) -> [Int] {
-    guard let i = NSImage(contentsOfFile: path)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
+func load(_ path: String) -> CGImage? {
+    NSImage(contentsOfFile: path)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+}
+
+/// The middle of a picture in the given shape, as large as it fits.
+func middle(_ i: CGImage, like b: CGImage) -> CGImage {
+    let k = min(Double(i.width) / Double(b.width), Double(i.height) / Double(b.height))
+    let (w, h) = (Double(b.width) * k, Double(b.height) * k)
+    return i.cropping(to: CGRect(x: (Double(i.width) - w) / 2, y: (Double(i.height) - h) / 2, width: w, height: h).integral)!
+}
+
+/// Its red, green and blue at 160 by 90.
+func small(_ i: CGImage) -> [Int] {
     let c = CGContext(data: nil, width: 160, height: 90, bitsPerComponent: 8, bytesPerRow: 640, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     c.interpolationQuality = .high
     c.draw(i, in: CGRect(x: 0, y: 0, width: 160, height: 90))
     let d = c.data!.assumingMemoryBound(to: UInt8.self)
     return (0..<160 * 90 * 4).filter { $0 % 4 != 3 }.map { Int(d[$0]) }
+}
+
+/// Moves a square, as many apps draw: in the rhythm of the display.
+class Mover: NSObject {
+    let square = CALayer()
+    var n = 0, all = 0
+    @objc func step() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        square.frame = CGRect(x: all * 8 % 560, y: 140, width: 80, height: 80)
+        CATransaction.commit()
+        n += 1
+        all += 1
+    }
 }
 
 func post(_ e: CGEvent?) {
@@ -33,27 +58,25 @@ case "motion":
     let screens = NSScreen.screens
     let f = screens[min(max(Int(number(2)), 1), screens.count) - 1].frame
     let w = NSWindow(contentRect: NSRect(x: f.minX + 40, y: f.maxY - 440, width: 640, height: 360), styleMask: .borderless, backing: .buffered, defer: false)
-    let v = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 360)), square = CALayer()
+    let v = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 360)), m = Mover()
     v.wantsLayer = true
     v.layer!.backgroundColor = CGColor(srgbRed: 0.1, green: 0.3, blue: 0.5, alpha: 1)
-    square.backgroundColor = CGColor(gray: 1, alpha: 1)
-    v.layer!.addSublayer(square)
+    m.square.backgroundColor = CGColor(gray: 1, alpha: 1)
+    v.layer!.addSublayer(m.square)
     w.contentView = v
     w.level = .floating
     w.orderFrontRegardless()
-    var n = 0
-    let t = Timer(timeInterval: 1 / 60, repeats: true) { _ in
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        square.frame = CGRect(x: n * 8 % 560, y: 140, width: 80, height: 80)
-        CATransaction.commit()
-        n += 1
+    if #available(macOS 14, *) {
+        v.displayLink(target: m, selector: #selector(Mover.step)).add(to: .main, forMode: .common)
+    } else {
+        RunLoop.main.add(Timer(timeInterval: 1 / 60, repeats: true) { _ in m.step() }, forMode: .common)
     }
-    RunLoop.main.add(t, forMode: .common)
-    DispatchQueue.main.asyncAfter(deadline: .now() + number(1)) {
-        print("\(n) changes")
-        exit(0)
-    }
+    RunLoop.main.add(Timer(timeInterval: 1, repeats: true) { _ in
+        print("\(m.n) changes a second")
+        fflush(stdout)
+        m.n = 0
+    }, forMode: .common)
+    DispatchQueue.main.asyncAfter(deadline: .now() + number(1)) { exit(0) }
     app.run()
 case "screens":
     var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
@@ -77,9 +100,12 @@ case "leave":
         post(e)
     }
 case "compare":
-    let (a, b) = (small(args[1]), small(args[2]))
-    let sum = zip(a, b).map { abs($0 - $1) }.reduce(0, +)
-    print(a.isEmpty || a.count != b.count ? 255 : sum / a.count, "range", a.min() ?? 0, a.max() ?? 0)
+    guard let one = load(args[1]), let two = load(args[2]) else {
+        print("255 without a picture")
+        break
+    }
+    let (a, b) = (small(middle(one, like: two)), small(two))
+    print(zip(a, b).map { abs($0 - $1) }.reduce(0, +) / a.count, "range", a.min()!, a.max()!)
 default:
     print("nothing to do")
 }

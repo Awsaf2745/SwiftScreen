@@ -2,7 +2,7 @@
 use super::{native, wake};
 use std::error::Error;
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Duration;
 use x11rb::connection::{Connection, RequestConnection};
@@ -56,7 +56,14 @@ pub fn refresh_rate(m: &randr::ModeInfo) -> f64 {
 
 impl X {
     pub fn open() -> Res<Self> {
+        static OPENED: AtomicU32 = AtomicU32::new(0);
         let (c, screen) = x11rb::connect(None)?;
+        // A new connection gets the numbers of one that has closed. A window
+        // manager still busy tidying up after the old window would do that to the
+        // new one, and take away its full screen. So start at other numbers.
+        for _ in 0..OPENED.fetch_add(1, Relaxed) % 1000 * 50 {
+            c.generate_id()?;
+        }
         let atoms = Atoms::new(&c)?.reply()?;
         let root = c.setup().roots[screen].root;
         Ok(Self { c, screen, root, atoms })

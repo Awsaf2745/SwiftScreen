@@ -116,7 +116,8 @@ const LARGEST: (u32, u32) = (4096, 2304);
 fn fit(size: (u32, u32), most: (u32, u32)) -> (u32, u32) {
     let most = (most.0.min(LARGEST.0), most.1.min(LARGEST.1));
     let k = (most.0 as f64 / size.0.max(1) as f64).min(most.1 as f64 / size.1.max(1) as f64).min(1.0);
-    let even = |v: u32| ((v as f64 * k / 2.0) as u32).max(1) * 2;
+    // The small extra keeps 1079.9999 from becoming 1078.
+    let even = |v: u32| ((v as f64 * k / 2.0 + 1e-6) as u32).max(1) * 2;
     (even(size.0), even(size.1))
 }
 

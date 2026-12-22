@@ -13,7 +13,7 @@ ok() { echo "ok    $1"; }
 no() { echo "FAIL  $1"; bad=1; }
 check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
 until_true() { for _ in $(seq "$2"); do eval "$1" && return 0; sleep 0.25; done; return 1; }
-start_x() { Xvfb ":$1" -screen 0 "$2x24" -nolisten tcp >"x$1.log" 2>&1 & pids+=($!); until_true "[ -S /tmp/.X11-unix/X$1 ]" 40; }
+start_x() { Xvfb ":$1" -screen 0 "$2x24" -noreset -nolisten tcp >"x$1.log" 2>&1 & pids+=($!); until_true "[ -S /tmp/.X11-unix/X$1 ]" 40; }
 
 start_x 71 1280x720; start_x 72 1280x720
 DISPLAY=:71 openbox >/dev/null 2>&1 & pids+=($!)
