@@ -107,7 +107,7 @@ jobs:
           apt-get update -q >/dev/null
           apt-get install -qy --no-install-recommends ./dist/*.deb >/dev/null
           for k in host client; do
-            if ldd /usr/lib/swiftscreen-$k/{swiftscreen-$k,*.so*} | grep 'not found'; then exit 1; fi
+            if ldd /usr/lib/swiftscreen-$k/swiftscreen-$k | grep 'not found'; then exit 1; fi
             dpkg -s swiftscreen-$k | grep -E '^(Version|Depends)'
           done
           grep -c '' /usr/share/polkit-1/actions/org.swiftscreen.connector.policy

@@ -316,7 +316,7 @@ impl VirtualDisplay {
         let known = connectors();
         let mut last: Box<dyn std::error::Error + Send + Sync> = "none is free".into();
         for (k, name, output, state) in free {
-            let mut go = || -> Res<(randr::Mode, Option<Port>)> {
+            let go = || -> Res<(randr::Mode, Option<Port>)> {
                 let mut port = None;
                 if state != randr::Connection::CONNECTED && k != 0 {
                     port = Some(Port::hold(&connector(&name, &known).ok_or("unknown to the kernel")?)?);

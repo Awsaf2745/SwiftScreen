@@ -422,11 +422,7 @@ impl Win<'_> {
                 self.input.typed.push_str(String::from_utf8_lossy(&p.value).trim());
                 self.dirty = true;
             }
-            Event::ClientMessage(e) if e.window == self.window && e.format == 32 => {
-                if e.data.as_data32()[0] == self.x.atoms.WM_DELETE_WINDOW {
-                    self.hide(true)?;
-                }
-            }
+            Event::ClientMessage(e) if e.window == self.window && e.format == 32 && e.data.as_data32()[0] == self.x.atoms.WM_DELETE_WINDOW => self.hide(true)?,
             _ => {}
         }
         Ok(())

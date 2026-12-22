@@ -164,7 +164,7 @@ impl X {
         for s in [16u32, 32, 48, 128] {
             if let Some(p) = native::icon(icon, s) {
                 data.extend([s, s]);
-                data.extend(p.chunks_exact(4).map(|p| straight([p[0], p[1], p[2], p[3]])));
+                data.extend(p.as_chunks::<4>().0.iter().map(|p| straight(*p)));
             }
         }
         c.change_property32(PropMode::REPLACE, w, a._NET_WM_ICON, AtomEnum::CARDINAL, &data)?;

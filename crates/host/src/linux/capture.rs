@@ -300,7 +300,7 @@ impl Capture {
 /// Premultiplied 0xAARRGGBB to straight-alpha BGRA bytes.
 fn straight(p: u32) -> [u8; 4] {
     let a = p >> 24;
-    let f = |v: u32| if a == 0 { 0 } else { ((v & 255) * 255 / a).min(255) as u8 };
+    let f = |v: u32| ((v & 255) * 255).checked_div(a).unwrap_or(0).min(255) as u8;
     [f(p), f(p >> 8), f(p >> 16), a as u8]
 }
 

@@ -62,7 +62,7 @@ EOF
     # Works out which packages the programs need from what they link to.
     mkdir -p "$d/debian"
     printf 'Source: swiftscreen\n\nPackage: %s\nArchitecture: %s\n' "$id" "$arch" > "$d/debian/control"
-    deps=$(cd "$d" && dpkg-shlibdeps -O --ignore-missing-info -l"$lib" "$lib/$id" "$lib"/*.so* 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+    deps=$(cd "$d" && dpkg-shlibdeps -O --ignore-missing-info -xlibopenh264-6 -l"$lib" "$lib/$id" "$lib"/*.so* 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
     rm -r "$d/debian"
     [ -n "$deps" ] || { echo "couldn't work out the dependencies"; exit 1; }
     cat > "$d/DEBIAN/control" <<EOF

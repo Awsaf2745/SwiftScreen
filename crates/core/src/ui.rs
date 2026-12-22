@@ -139,6 +139,7 @@ impl Ui<'_> {
     }
 
     /// Draws text and returns its (width, height).
+    #[allow(clippy::too_many_arguments)]
     fn text_at(&mut self, s: &str, x: f32, y: f32, w: f32, size: f32, bold: bool, c: u32) -> (f32, f32) {
         self.p.text(s, (x, y), w, size, bold, c)
     }

@@ -26,7 +26,7 @@ pub fn check(file: &[u8], decode: impl FnOnce(&[Vec<u8>]) -> (u32, u32, Vec<u8>)
     assert_eq!((w, h), (640, 360));
     let (w, h) = (w as usize, h as usize);
     for (i, want) in BARS.iter().enumerate() {
-        let (x, y) = (w * (2 * i + 1) / 16 & !1, h / 4 & !1);
+        let (x, y) = ((w * (2 * i + 1) / 16) & !1, (h / 4) & !1);
         let c = w * h + y / 2 * w + x;
         let got = [p[y * w + x], p[c], p[c + 1]];
         assert!(got.iter().zip(want).all(|(a, b)| a.abs_diff(*b) <= 6), "bar {i}: {got:?}, wanted {want:?}");
