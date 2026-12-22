@@ -91,9 +91,9 @@ EOF
 }
 
 pack host "SwiftScreen Host" "Extend this desktop onto another PC's screen" \
-    "Install this on the PC whose desktop you want to extend. The other PC needs SwiftScreen Client, on Linux or Windows." \
+    "Install this on the PC whose desktop you want to extend. The other PC needs SwiftScreen Client, on Linux, Windows or macOS." \
     ", pkexec | policykit-1"
 pack client "SwiftScreen Client" "Use this PC as a second screen for another one" \
-    "Install this on the PC that will be the extra screen. The other PC needs SwiftScreen Host, on Linux or Windows." ""
+    "Install this on the PC that will be the extra screen. The other PC needs SwiftScreen Host, on Linux, Windows or macOS." ""
 (cd "$out" && sha256sum ./*.deb > SHA256SUMS-linux.txt)
 ls -l "$out"
