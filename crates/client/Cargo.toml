@@ -7,3 +7,6 @@ license.workspace = true
 [dependencies]
 swiftscreen-core = { workspace = true }
 windows = { workspace = true }
+
+[build-dependencies]
+embed-resource = "3"

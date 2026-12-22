@@ -10,8 +10,11 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::*;
+use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const BG: u32 = 0x15181d;
@@ -34,14 +37,67 @@ pub fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
 pub struct Waker(isize);
 impl Waker {
     pub fn wake(&self) {
-        unsafe { _ = PostMessageW(Some(HWND(self.0 as _)), WM_APP, WPARAM(0), LPARAM(0)) };
+        unsafe { _ = PostMessageW(Some(HWND(self.0 as _)), WM_WAKE, WPARAM(0), LPARAM(0)) };
     }
 }
 
 pub trait App {
     fn started(&mut self, _waker: Waker) {}
-    /// Draw everything. Return false to close the window.
-    fn ui(&mut self, ui: &mut Ui) -> bool;
+    /// Draw everything.
+    fn ui(&mut self, ui: &mut Ui);
+    /// Runs on every wake, visible or not. Return false to close the window.
+    fn tick(&mut self, _hwnd: HWND) -> bool {
+        true
+    }
+    /// The window was shown, or hidden in the notification area.
+    fn visible(&mut self, _on: bool) {}
+    /// Text for a notification the first time the window is closed.
+    fn first_hide(&mut self) -> Option<String> {
+        None
+    }
+    /// This PC's screen turned on or off.
+    fn display(&mut self, _on: bool) {}
+}
+
+pub struct Options<'a> {
+    pub title: &'a str,
+    pub width: i32,
+    pub height: i32,
+    /// Start in the notification area, with an optional message there.
+    pub hidden: bool,
+    pub notice: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Exit {
+    /// The user chose Quit, or Windows is shutting down.
+    Quit,
+    /// `App::tick` returned false.
+    App,
+}
+
+pub struct Outcome {
+    pub exit: Exit,
+    pub hidden: bool,
+}
+
+pub const CLASS: &[u16] = &class_name(*b"SwiftScreenUi\0\0");
+pub const VIEW_CLASS: &[u16] = &class_name(*b"SwiftScreenView");
+const WM_WAKE: u32 = WM_APP;
+pub const WM_SHOW_APP: u32 = WM_APP + 1;
+const WM_TRAY: u32 = WM_APP + 2;
+/// Enter on the tray icon; missing from the windows crate.
+const NIN_KEYSELECT: u32 = WM_USER + 1;
+pub const WM_QUIT_APP: u32 = WM_APP + 3;
+
+const fn class_name(s: [u8; 15]) -> [u16; 16] {
+    let mut o = [0; 16];
+    let mut i = 0;
+    while i < 15 {
+        o[i] = s[i] as u16;
+        i += 1;
+    }
+    o
 }
 
 struct Painter {
@@ -388,6 +444,10 @@ struct Window<'a> {
     focus: usize,
     count: usize,
     size: (f32, f32),
+    tip: String,
+    visible: bool,
+    exit: Exit,
+    taskbar_created: u32,
 }
 
 impl Window<'_> {
@@ -419,67 +479,166 @@ impl Window<'_> {
                 changed: false,
                 hand: false,
             };
-            let keep = self.app.ui(&mut ui);
+            self.app.ui(&mut ui);
             let (changed, hand) = (ui.changed, ui.hand);
             self.count = ui.count;
             if p.target.EndDraw(None, None).is_err() {
                 self.painter = None;
             }
             SetCursor(LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok());
-            if !keep {
-                _ = DestroyWindow(hwnd);
-            } else if changed || self.painter.is_none() {
+            if changed || self.painter.is_none() {
                 _ = InvalidateRect(Some(hwnd), None, false);
             }
         }
     }
+
+    unsafe fn show(&mut self, hwnd: HWND) {
+        self.visible = true;
+        self.app.visible(true);
+        _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+        _ = SetForegroundWindow(hwnd);
+        _ = InvalidateRect(Some(hwnd), None, false);
+    }
+
+    unsafe fn hide(&mut self, hwnd: HWND) {
+        self.visible = false;
+        self.painter = None; // nothing to draw, so keep nothing in memory
+        _ = ShowWindow(hwnd, SW_HIDE);
+        self.app.visible(false);
+        if let Some(n) = self.app.first_hide() {
+            tray(hwnd, NIM_MODIFY, &self.tip, Some(&n));
+        }
+    }
+
+    unsafe fn menu(&mut self, hwnd: HWND) {
+        let Ok(m) = CreatePopupMenu() else { return };
+        _ = AppendMenuW(m, MF_STRING, 1, w!("Open"));
+        _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+        _ = AppendMenuW(m, MF_STRING, 2, w!("Quit"));
+        _ = SetMenuDefaultItem(m, 1, 0);
+        let mut at = POINT::default();
+        _ = GetCursorPos(&mut at);
+        // Without these two the menu would not close when clicking elsewhere.
+        _ = SetForegroundWindow(hwnd);
+        let pick = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, hwnd, None);
+        _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        _ = DestroyMenu(m);
+        match pick.0 {
+            1 => self.show(hwnd),
+            2 => _ = PostMessageW(Some(hwnd), WM_QUIT_APP, WPARAM(0), LPARAM(0)),
+            _ => {}
+        }
+    }
 }
 
-/// Opens a fixed-size window and runs until it closes.
-pub fn run(title: &str, width: i32, height: i32, app: &mut dyn App) -> Result<()> {
+/// The app's own icon at the size this system uses for `metric`.
+pub fn app_icon(metric: SYSTEM_METRICS_INDEX) -> Option<HICON> {
+    unsafe {
+        let s = GetSystemMetrics(metric);
+        let inst = GetModuleHandleW(None).ok()?;
+        let h = LoadImageW(Some(inst.into()), PCWSTR(1 as _), IMAGE_ICON, s, s, LR_SHARED).ok()?;
+        Some(HICON(h.0))
+    }
+}
+
+unsafe fn tray(hwnd: HWND, action: NOTIFY_ICON_MESSAGE, tip: &str, notice: Option<&str>) {
+    fn put(to: &mut [u16], s: &str) {
+        let n = to.len() - 1;
+        for (d, c) in to[..n].iter_mut().zip(s.encode_utf16()) {
+            *d = c;
+        }
+    }
+    let mut d = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP,
+        uCallbackMessage: WM_TRAY,
+        hIcon: app_icon(SM_CXSMICON).or_else(|| LoadIconW(None, IDI_APPLICATION).ok()).unwrap_or_default(),
+        ..Default::default()
+    };
+    put(&mut d.szTip, tip);
+    if let Some(n) = notice {
+        d.uFlags |= NIF_INFO;
+        d.dwInfoFlags = NIIF_NONE;
+        put(&mut d.szInfoTitle, tip);
+        put(&mut d.szInfo, n);
+    }
+    _ = Shell_NotifyIconW(action, &d);
+    if action == NIM_ADD {
+        d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        _ = Shell_NotifyIconW(NIM_SETVERSION, &d);
+    }
+}
+
+/// Opens a fixed-size window that lives in the notification area when closed.
+pub fn run(o: Options, app: &mut dyn App) -> Result<Outcome> {
     unsafe {
         _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let inst = GetModuleHandleW(None)?;
         let class = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: inst.into(),
-            lpszClassName: w!("SwiftScreenUi"),
+            lpszClassName: PCWSTR(CLASS.as_ptr()),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hIcon: LoadIconW(Some(inst.into()), PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION))?,
+            hIcon: app_icon(SM_CXICON).map_or_else(|| LoadIconW(None, IDI_APPLICATION), Ok)?,
             ..Default::default()
         };
         RegisterClassW(&class); // fails harmlessly the second time
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let mut win =
-            Window { app, painter: None, input: Input::default(), focus: 0, count: 0, size: (width as f32, height as f32) };
-        let title = wide(title);
+        let mut win = Window {
+            app,
+            painter: None,
+            input: Input::default(),
+            focus: 0,
+            count: 0,
+            size: (o.width as f32, o.height as f32),
+            tip: o.title.to_owned(),
+            visible: false,
+            exit: Exit::App,
+            taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+        };
+        let title = wide(o.title);
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            w!("SwiftScreenUi"),
+            PCWSTR(CLASS.as_ptr()),
             PCWSTR(title.as_ptr()),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            width,
-            height,
+            o.width,
+            o.height,
             None,
             None,
             Some(inst.into()),
             None,
         )?;
-        resize(hwnd, width, height, style);
+        resize(hwnd, o.width, o.height, style);
+        if let Some(i) = app_icon(SM_CXSMICON) {
+            SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(i.0 as isize)));
+        }
         let dark: i32 = 1;
         _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, 4);
         win.app.started(Waker(hwnd.0 as isize));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &mut win as *mut _ as isize);
-        _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        // Reports the current state at once, then every change.
+        let power = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        tray(hwnd, NIM_ADD, o.title, o.notice.as_deref().filter(|_| o.hidden));
+        if o.hidden {
+            win.app.visible(false);
+        } else {
+            win.show(hwnd);
+        }
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {
             _ = TranslateMessage(&m);
             DispatchMessageW(&m);
         }
+        if let Ok(p) = power {
+            _ = UnregisterPowerSettingNotification(p);
+        }
+        Ok(Outcome { exit: win.exit, hidden: !win.visible })
     }
-    Ok(())
 }
 
 unsafe fn resize(hwnd: HWND, w: i32, h: i32, style: WINDOW_STYLE) {
@@ -488,6 +647,15 @@ unsafe fn resize(hwnd: HWND, w: i32, h: i32, style: WINDOW_STYLE) {
     let mut rc = RECT { left: 0, top: 0, right: px(w), bottom: px(h) };
     _ = AdjustWindowRectExForDpi(&mut rc, style, false, WINDOW_EX_STYLE(0), dpi);
     _ = SetWindowPos(hwnd, None, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+/// For WM_POWERBROADCAST: whether the screen just turned on or off.
+pub fn display_change(wp: WPARAM, lp: LPARAM) -> Option<bool> {
+    if wp.0 as u32 != PBT_POWERSETTINGCHANGE || lp.0 == 0 {
+        return None;
+    }
+    let s = unsafe { &*(lp.0 as *const POWERBROADCAST_SETTING) };
+    (s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE).then_some(s.Data[0] != 0)
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -528,7 +696,38 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_KEYDOWN if wp.0 == VK_TAB.0 as usize => {
             win.input.tab = if GetKeyState(VK_SHIFT.0 as i32) < 0 { -1 } else { 1 };
         }
-        WM_APP => {}
+        WM_WAKE => {
+            if !win.app.tick(hwnd) {
+                _ = DestroyWindow(hwnd);
+                return LRESULT(0);
+            }
+        }
+        WM_SHOW_APP => win.show(hwnd),
+        WM_TRAY => {
+            match lp.0 as u16 as u32 {
+                NIN_SELECT | NIN_KEYSELECT => win.show(hwnd),
+                WM_CONTEXTMENU => win.menu(hwnd),
+                _ => {}
+            }
+            return LRESULT(0);
+        }
+        WM_CLOSE => {
+            win.hide(hwnd);
+            return LRESULT(0);
+        }
+        // Windows is shutting down, or an installer asked us to make way.
+        WM_ENDSESSION if wp.0 == 0 => return LRESULT(0),
+        WM_QUIT_APP | WM_ENDSESSION => {
+            win.exit = Exit::Quit;
+            _ = DestroyWindow(hwnd);
+            return LRESULT(0);
+        }
+        WM_POWERBROADCAST => {
+            if let Some(on) = display_change(wp, lp) {
+                win.app.display(on);
+            }
+            return LRESULT(1);
+        }
         WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => return LRESULT(1),
         WM_DPICHANGED => {
             win.painter = None;
@@ -536,13 +735,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         WM_DESTROY => {
+            tray(hwnd, NIM_DELETE, "", None);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             PostQuitMessage(0);
             return LRESULT(0);
         }
+        // Explorer restarted, or came up after us at sign-in.
+        m if m == win.taskbar_created => tray(hwnd, NIM_ADD, &win.tip, None),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
-    if repaint {
+    if repaint && win.visible {
         _ = InvalidateRect(Some(hwnd), None, false);
     }
     LRESULT(0)

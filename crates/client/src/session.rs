@@ -36,6 +36,22 @@ pub struct Cursor {
     pub local_until: u64,
 }
 
+/// Why a session ended, which decides whether to reconnect by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub enum End {
+    /// Someone chose to disconnect, here or on the host.
+    Here,
+    Host,
+    /// This app is closing altogether.
+    Quit,
+    /// This PC's screen went off, or it is going to sleep.
+    ScreenOff,
+    /// The network or the host went away.
+    Lost(String),
+    /// Trying again would fail the same way.
+    Problem(String),
+}
+
 #[derive(Default)]
 pub struct Counters {
     pub shown: AtomicU32,
@@ -65,9 +81,10 @@ pub struct Session {
     udp: UdpSocket,
     id: u32,
     pub host_name: String,
+    pub host_id: [u8; 16],
     pub hz: AtomicU32,
     pub alive: AtomicBool,
-    pub ended: Mutex<Option<String>>,
+    pub ended: Mutex<Option<End>>,
     pub pictures: Mutex<VecDeque<Picture>>,
     pub cursor: Mutex<Cursor>,
     pub counters: Counters,
@@ -103,7 +120,11 @@ pub fn connect(addr: SocketAddr, pin: Option<&str>, want: (u32, u32, u32), confi
         Control::Error(_) => return Err(LinkError::Busy),
         _ => return Err(LinkError::Protocol("Unexpected data from the other PC.")),
     };
-    config.lock().unwrap().set(&format!("host.{}", hex(&link.peer_id)), hex(&token));
+    {
+        let mut c = config.lock().unwrap();
+        c.set(&format!("host.{}", hex(&link.peer_id)), hex(&token));
+        c.set(&format!("addr.{}", hex(&link.peer_id)), addr);
+    }
     link.reader.set_timeout(None);
     let udp = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
     link::tune_udp(&udp);
@@ -115,6 +136,7 @@ pub fn connect(addr: SocketAddr, pin: Option<&str>, want: (u32, u32, u32), confi
         udp,
         id: session,
         host_name: link.peer_name,
+        host_id: link.peer_id,
         hz: AtomicU32::new(want.2),
         alive: AtomicBool::new(true),
         ended: Default::default(),
@@ -149,10 +171,10 @@ impl Session {
         _ = self.udp.send(&self.sealer.datagram(self.id, &d.encode()));
     }
 
-    pub fn end(&self, why: Option<String>) {
+    pub fn end(&self, why: End) {
         let mut e = self.ended.lock().unwrap();
         if self.alive.swap(false, Relaxed) {
-            *e = why;
+            *e = Some(why);
         }
         drop(e);
         self.writer.close();
@@ -168,7 +190,7 @@ impl Session {
 
     fn receive(&self, mut opener: Opener, out: mpsc::Sender<Frame>) {
         boost_thread();
-        _ = self.udp.set_read_timeout(Some(Duration::from_secs(1)));
+        _ = self.udp.set_read_timeout(Some(Duration::from_millis(150))); // how long closing may take
         let mut buf = [0; 2048];
         // `--drop <percent>` simulates a bad network when testing.
         let drop_percent: u64 = swiftscreen_core::util::arg("--drop").and_then(|d| d.parse().ok()).unwrap_or(0);
@@ -245,7 +267,7 @@ impl Session {
                 }
                 self.send(&Datagram::Ping { sent_us: now });
                 if now.saturating_sub(self.last_pong.load(Relaxed)) > 6_000_000 {
-                    self.end(Some("The connection to the host was lost.".into()));
+                    self.end(End::Lost("The connection to the host was lost.".into()));
                     return;
                 }
             }
@@ -321,7 +343,7 @@ impl Session {
                     Ok(d) => decoder = Some(d),
                     Err(e) => {
                         log!("decoder: {e}");
-                        self.end(Some("This PC's graphics can't decode the video. Try updating its graphics driver.".into()));
+                        self.end(End::Problem("This PC's graphics can't decode the video. Try updating its graphics driver.".into()));
                         return;
                     }
                 }
@@ -359,12 +381,12 @@ impl Session {
                     self.cursor.lock().unwrap().shape = Some(Arc::new(s));
                     self.redraw();
                 }
-                Ok(Control::Error(e)) => return self.end(Some(e)),
-                Ok(Control::Bye) => return self.end(Some("The host ended the session.".into())),
+                Ok(Control::Error(e)) => return self.end(End::Problem(e)),
+                Ok(Control::Bye) => return self.end(End::Host),
                 Ok(_) => {}
                 Err(e) => {
                     log!("control channel closed: {e}");
-                    return self.end(Some("The connection to the host was closed.".into()));
+                    return self.end(End::Lost("The connection to the host was closed.".into()));
                 }
             }
         }

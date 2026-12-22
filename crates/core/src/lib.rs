@@ -1,5 +1,6 @@
 //! Shared pieces of the SwiftScreen host and client.
 pub mod config;
+pub mod startup;
 pub mod crypto;
 pub mod discovery;
 pub mod gfx;

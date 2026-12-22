@@ -1,13 +1,13 @@
 //! The full-screen viewer window: presents in step with the display and
 //! forwards mouse and keyboard.
 use crate::decoder::Picture;
-use crate::session::{Connected, Session, Shape};
+use crate::session::{Connected, End, Session, Shape};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use swiftscreen_core::gfx::{letterbox, Converter, Gpu};
 use swiftscreen_core::log;
-use swiftscreen_core::ui::color;
+use swiftscreen_core::ui::{app_icon, color, display_change, VIEW_CLASS, WM_QUIT_APP, WM_SHOW_APP};
 use swiftscreen_core::util::{boost_thread, now_us, wide};
 use swiftscreen_core::wire::{Control, Datagram};
 use windows::core::{w, Interface, Owned, Result, PCWSTR};
@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
+use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::System::Threading::{WaitForSingleObject, WaitForSingleObjectEx};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -358,18 +359,18 @@ unsafe fn fill_monitor(hwnd: HWND) {
     _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED);
 }
 
-/// Shows the stream until it ends; returns a message worth showing, if any.
-pub fn run(connected: Connected, smooth: bool, windowed: bool, stats: bool) -> Option<String> {
+/// Shows the stream until it ends, and says why it did.
+pub fn run(connected: Connected, smooth: bool, windowed: bool, stats: bool) -> End {
     let session = connected.session.clone();
     match unsafe { run_inner(connected, smooth, windowed, stats) } {
         Ok(()) => {}
         Err(e) => {
             log!("viewer failed: {e}");
-            session.end(Some(format!("Couldn't show the video ({e}).")));
+            session.end(End::Problem(format!("Couldn't show the video ({e}).")));
         }
     }
     let why = session.ended.lock().unwrap().take();
-    why
+    why.unwrap_or(End::Here)
 }
 
 unsafe fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: bool) -> Result<()> {
@@ -379,8 +380,8 @@ unsafe fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: b
     let class = WNDCLASSW {
         lpfnWndProc: Some(proc),
         hInstance: inst.into(),
-        lpszClassName: w!("SwiftScreenView"),
-        hIcon: LoadIconW(None, IDI_APPLICATION)?,
+        lpszClassName: PCWSTR(VIEW_CLASS.as_ptr()),
+        hIcon: app_icon(SM_CXICON).map_or_else(|| LoadIconW(None, IDI_APPLICATION), Ok)?,
         ..Default::default()
     };
     RegisterClassW(&class);
@@ -389,7 +390,7 @@ unsafe fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: b
     _ = GetCursorPos(&mut at);
     let hwnd = CreateWindowExW(
         WINDOW_EX_STYLE(0),
-        w!("SwiftScreenView"),
+        PCWSTR(VIEW_CLASS.as_ptr()),
         PCWSTR(title.as_ptr()),
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,
@@ -424,6 +425,14 @@ unsafe fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: b
         fill_monitor(hwnd);
     }
     _ = ShowWindow(hwnd, if windowed { SW_SHOWNOACTIVATE } else { SW_SHOW });
+    if !windowed {
+        // An automatic connection isn't allowed to take the focus, but the
+        // picture should still come up in front.
+        for z in [HWND_TOPMOST, HWND_NOTOPMOST] {
+            _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        _ = SetForegroundWindow(hwnd);
+    }
     let mut rc = RECT::default();
     GetClientRect(hwnd, &mut rc)?;
     shared.size.store(pack(rc.right as u32, rc.bottom as u32), Relaxed);
@@ -446,16 +455,20 @@ unsafe fn run_inner(connected: Connected, smooth: bool, windowed: bool, stats: b
         boost_thread();
         if let Err(e) = r.run(&sh) {
             log!("render: {e}");
-            sh.session.end(Some("The graphics driver restarted. Connect again.".into()));
+            sh.session.end(End::Lost("The graphics driver restarted.".into()));
         }
     }));
 
+    let power = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
     let mut m = MSG::default();
     while GetMessageW(&mut m, None, 0, 0).0 > 0 {
         DispatchMessageW(&m);
     }
+    if let Ok(p) = power {
+        _ = UnregisterPowerSettingNotification(p);
+    }
     _ = session.writer.send(&Control::Bye);
-    session.end(None);
+    session.end(End::Here);
     for t in threads {
         _ = t.join();
     }
@@ -557,6 +570,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
         }
         WM_KILLFOCUS => (*ptr).release_all(),
+        WM_SHOW_APP => _ = SetForegroundWindow(hwnd),
+        WM_POWERBROADCAST => {
+            if wp.0 as u32 == PBT_APMSUSPEND || display_change(wp, lp) == Some(false) {
+                log!("screen off");
+                session.end(End::ScreenOff);
+            }
+            return LRESULT(1);
+        }
+        WM_ENDSESSION if wp.0 == 0 => {}
+        WM_QUIT_APP | WM_ENDSESSION => session.end(End::Quit),
         WM_SYSCOMMAND if wp.0 as u32 & 0xfff0 == SC_KEYMENU => return LRESULT(0),
         WM_CLOSE => {
             (*ptr).release_all();

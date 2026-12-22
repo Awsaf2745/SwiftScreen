@@ -6,7 +6,7 @@ refresh rate (60, 120, 144 Hz…) instead of 30 fps.
 - **SwiftScreen Host** runs on the PC whose desktop you want to extend.
 - **SwiftScreen Client** runs on the laptop or PC that becomes the extra screen.
 
-Both are single files with nothing to install next to them.
+Each has its own small installer, and needs no administrator rights.
 
 ## Set up
 
@@ -15,16 +15,26 @@ Both are single files with nothing to install next to them.
    It is what makes Windows believe a second monitor is plugged in. SwiftScreen
    adds the monitor when a client connects and removes it when the client leaves.
    You can skip this if you only want to mirror an existing monitor.
-2. **Host PC:** run `swiftscreen-host.exe`. If Windows Firewall asks, allow it on
+2. **Host PC:** install `SwiftScreen-Host-Setup`. If Windows Firewall asks, allow it on
    private networks.
-3. **Other PC:** run `swiftscreen-client.exe`, pick the host, and type the PIN the
-   host shows. Later connections don't need the PIN.
+3. **Other PC:** install `SwiftScreen-Client-Setup`, pick the host, and type the PIN the
+   host shows. That is needed only once.
 4. Arrange the new screen in Windows' display settings like any other monitor.
 
 The screen runs in the client's own resolution and refresh rate. If the driver has no exact
 match it uses an even multiple (240 Hz thinned to 120 stays perfectly smooth). If there is
 no good match at all, the host shows a button that adds the mode, which needs admin rights
 once per mode.
+
+### After the first time
+
+- Both apps start with Windows and wait in the notification area. Closing the window keeps
+  them running; right-click the icon and choose Quit to stop them.
+- When a paired host appears on the network and the client's screen is on, the client connects
+  by itself. If you disconnect on purpose, it waits until the host has been away or you select it.
+- While connected, the client's screen stays on. If you close the lid or put it to sleep, the
+  second screen goes away and comes back on waking.
+- Starting with Windows and connecting automatically can each be turned off in Settings.
 
 ### Keys on the client
 
@@ -77,6 +87,15 @@ cargo build --release      # small, optimized
 cargo build --profile fast # quick rebuilds while developing
 cargo test --workspace
 ```
+
+Installers (needs [NSIS](https://nsis.sourceforge.io)); results go to `dist`:
+
+```
+powershell -ExecutionPolicy Bypass -File installer\build-installers.ps1
+```
+
+Add `-Thumbprint <certificate>` to sign the apps and installers with a code signing
+certificate. Unsigned downloads get a SmartScreen warning.
 
 For measuring: `cargo run --example motion -- 20 1960` draws a window that changes on every
 refresh for 20 seconds, at desktop x position 1960 (the second screen). Both apps accept `--log <file>`; the client also takes `--connect <address>`,

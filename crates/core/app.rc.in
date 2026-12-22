@@ -1,0 +1,27 @@
+1 ICON "@ICON@"
+1 24 "@MANIFEST@"
+1 VERSIONINFO
+FILEVERSION @COMMAS@
+PRODUCTVERSION @COMMAS@
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "Awsaf2745"
+      VALUE "FileDescription", "@NAME@"
+      VALUE "ProductName", "SwiftScreen"
+      VALUE "OriginalFilename", "@EXE@"
+      VALUE "InternalName", "@EXE@"
+      VALUE "LegalCopyright", "MIT License"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -10,9 +10,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use swiftscreen_core::config::Config;
-use swiftscreen_core::ui::{self, App, Ui, Waker, MUTED, WARN};
+use swiftscreen_core::ui::{self, App, Options, Ui, Waker, MUTED, WARN};
 use swiftscreen_core::util::{arg, flag, init_log, wide};
-use swiftscreen_core::{discovery, log, PORT};
+use swiftscreen_core::{discovery, log, startup, PORT};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Media::MediaFoundation::{MFStartup, MFSTARTUP_LITE, MF_VERSION};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
@@ -21,6 +21,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, SW_HIDE, SW_SHOWNORMAL};
 
+const NAME: &str = "SwiftScreen Host";
 const DRIVER_PAGE: &str = "https://support.parsec.app/hc/en-us/sections/32361161093780-Virtual-Display-Driver-VDD";
 
 struct HostApp {
@@ -40,6 +41,7 @@ fn open(verb: &str, file: &str, args: &str) {
 
 impl HostApp {
     fn refresh(&mut self) {
+        self.address = discovery::local_addresses().first().map_or("not on a network yet".into(), |a| a.to_string());
         self.driver = vdd::installed();
         self.monitors = capture::monitors().into_iter().filter(|m| m.attached).collect();
     }
@@ -122,7 +124,22 @@ impl App for HostApp {
         });
     }
 
-    fn ui(&mut self, ui: &mut Ui) -> bool {
+    fn visible(&mut self, on: bool) {
+        if on {
+            self.refresh(); // networks and monitors come and go while hidden
+        }
+    }
+
+    fn first_hide(&mut self) -> Option<String> {
+        let mut c = self.host.config.lock().unwrap();
+        if c.number("told", 0) != 0 {
+            return None;
+        }
+        c.set("told", 1);
+        Some("Still running here, so your other PC can connect. Right-click the icon to quit.".into())
+    }
+
+    fn ui(&mut self, ui: &mut Ui) {
         let st = self.host.status.lock().unwrap().clone();
         ui.title("SwiftScreen Host");
         if self.settings {
@@ -140,8 +157,13 @@ impl App for HostApp {
                 self.host.allow_input.store(on, Relaxed);
                 self.host.config.lock().unwrap().set("input", on as u8);
             }
+            ui.label("Startup");
+            let mut on = startup::enabled(&self.host.config.lock().unwrap());
+            if ui.toggle("Start with Windows", &mut on) {
+                startup::set(NAME, &mut self.host.config.lock().unwrap(), on);
+            }
             ui.label("Paired devices");
-            ui.note("Paired PCs reconnect without a PIN.");
+            ui.note("Paired PCs reconnect by themselves, without a PIN.");
             ui.space(8.0);
             if ui.button("Forget all paired devices", false) {
                 self.host.forget_clients();
@@ -150,7 +172,7 @@ impl App for HostApp {
             if ui.button("Done", true) {
                 self.settings = false;
             }
-            return true;
+            return;
         }
         match &st.client {
             Some(c) => self.streaming(ui, c, st.mode),
@@ -175,7 +197,6 @@ impl App for HostApp {
         if ui.button("Settings", false) {
             self.settings = true;
         }
-        true
     }
 }
 
@@ -197,6 +218,9 @@ fn main() {
                 fail(&format!("Couldn't add that display mode: {e}"));
             }
         }
+        return;
+    }
+    if !flag("--headless") && !startup::claim(NAME) {
         return;
     }
     unsafe {
@@ -226,10 +250,10 @@ fn main() {
             std::thread::park();
         }
     }
-    let address = discovery::local_addresses().first().map_or("unavailable".into(), |a| a.to_string());
-    let mut app = HostApp { host: host.clone(), address, monitors: vec![], driver: false, settings: false, last: (Instant::now(), 0, 0.0) };
-    app.refresh();
-    if let Err(e) = ui::run("SwiftScreen Host", 420, 580, &mut app) {
+    let mut app = HostApp { host: host.clone(), address: String::new(), monitors: vec![], driver: false, settings: false, last: (Instant::now(), 0, 0.0) };
+    startup::refresh(NAME, &host.config.lock().unwrap());
+    let o = Options { title: NAME, width: 420, height: 600, hidden: flag("--tray"), notice: None };
+    if let Err(e) = ui::run(o, &mut app) {
         fail(&e.to_string());
     }
     host.disconnect();

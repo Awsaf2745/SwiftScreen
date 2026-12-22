@@ -28,6 +28,11 @@ impl Config {
         self.map.get(key).map(String::as_str)
     }
 
+    /// Values of all keys that start with `prefix`.
+    pub fn values<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> {
+        self.map.iter().filter(move |(k, _)| k.starts_with(prefix)).map(|(_, v)| v.as_str())
+    }
+
     pub fn number(&self, key: &str, default: usize) -> usize {
         self.get(key).and_then(|v| v.parse().ok()).unwrap_or(default)
     }
