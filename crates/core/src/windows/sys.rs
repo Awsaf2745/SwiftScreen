@@ -110,16 +110,22 @@ pub fn boost_thread() {
     unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
 }
 
+fn version(name: PCWSTR) -> Option<String> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let (mut buf, key) = ([0u16; 64], w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"));
+    let mut size = size_of_val(&buf) as u32;
+    let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut size)) };
+    r.is_ok().then(|| from_wide(&buf))
+}
+
+/// Such as 19045 for Windows 10 22H2.
+pub fn windows_build() -> u32 {
+    version(w!("CurrentBuild")).and_then(|b| b.parse().ok()).unwrap_or(0)
+}
+
 /// The version of Windows, for the log.
 pub fn about() -> String {
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-    let read = |name: PCWSTR| {
-        let (mut buf, key) = ([0u16; 64], w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"));
-        let mut size = size_of_val(&buf) as u32;
-        let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut size)) };
-        if r.is_ok() { from_wide(&buf) } else { "?".into() }
-    };
-    format!("Windows {} build {}", read(w!("DisplayVersion")), read(w!("CurrentBuild")))
+    format!("Windows {} build {}", version(w!("DisplayVersion")).unwrap_or_default(), windows_build())
 }
 
 /// Opens a file in whatever the user has for it.

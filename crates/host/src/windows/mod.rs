@@ -1,11 +1,13 @@
 //! The host's Windows half: capture, encoding, input and the virtual monitor.
 mod capture;
+mod driver;
 mod encoder;
 mod inject;
 mod stream;
 mod vdd;
 
 pub use capture::{monitors, Monitor};
+pub use driver::install_driver;
 pub use inject::Injector;
 use swiftscreen_core::util::{arg, wide};
 pub use vdd::{installed, VirtualDisplay};
@@ -73,8 +75,12 @@ pub fn add_mode((w, h, hz): (u32, u32, u32)) {
     open("runas", &exe.to_string_lossy(), &format!("--install-mode {w}x{h}x{hz}"));
 }
 
-/// Handles `--install-mode`. None if that isn't what we were started for.
+/// Handles `--install-mode`, and `--install-driver <window>` for the installer.
+/// None if that isn't what we were started for.
 pub fn run_as_helper() -> Option<Result<(), String>> {
+    if let Some(w) = arg("--install-driver") {
+        return Some(install_driver(w.parse().unwrap_or(0)));
+    }
     let v: Vec<u32> = arg("--install-mode")?.split('x').filter_map(|n| n.parse().ok()).collect();
     Some(match v[..] {
         [w @ 640..=7680, h @ 480..=4320, hz @ 24..=240] => {

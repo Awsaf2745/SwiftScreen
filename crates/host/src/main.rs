@@ -11,7 +11,7 @@ mod server;
 
 use server::Host;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use swiftscreen_core::config::Config;
 use swiftscreen_core::ui::{self, App, Options, Ui, Waker, MUTED, WARN};
@@ -20,11 +20,20 @@ use swiftscreen_core::{discovery, log, startup, PORT};
 
 const NAME: &str = "SwiftScreen Host";
 
+/// The virtual display driver.
+#[derive(Clone, PartialEq)]
+enum Driver {
+    Missing,
+    Installing,
+    Failed(String),
+    Ready,
+}
+
 struct HostApp {
     host: Arc<Host>,
     address: String,
     monitors: Vec<os::Monitor>,
-    driver: bool,
+    driver: Arc<Mutex<Driver>>,
     settings: bool,
     last: (Instant, u32, f64),
 }
@@ -32,8 +41,53 @@ struct HostApp {
 impl HostApp {
     fn refresh(&mut self) {
         self.address = discovery::local_addresses().first().map_or("not on a network yet".into(), |a| a.to_string());
-        self.driver = os::installed();
+        let mut d = self.driver.lock().unwrap();
+        match *d {
+            Driver::Installing => {}
+            _ if os::installed() => *d = Driver::Ready,
+            Driver::Failed(_) => {}
+            _ => *d = Driver::Missing,
+        }
         self.monitors = os::monitors().into_iter().filter(|m| m.attached).collect();
+    }
+
+    fn install_driver(&self, window: ui::WindowId) {
+        *self.driver.lock().unwrap() = Driver::Installing;
+        let (driver, host) = (self.driver.clone(), self.host.clone());
+        let window = ui::raw(window);
+        std::thread::spawn(move || {
+            let r = os::install_driver(window);
+            *driver.lock().unwrap() = r.map_or_else(Driver::Failed, |_| Driver::Ready);
+            host.wake();
+        });
+    }
+
+    fn ask_for_driver(&mut self, ui: &mut Ui, driver: Driver) {
+        ui.space(10.0);
+        if driver == Driver::Installing {
+            return ui.note("Installing the driver. Windows may ask for your permission…");
+        }
+        ui.text(
+            &match &driver {
+                Driver::Failed(e) => e.clone(),
+                _ => "A new second screen needs the free Virtual Display Driver from Parsec, which isn't installed yet. \
+                      Sharing an existing monitor works without it."
+                    .into(),
+            },
+            12.5,
+            false,
+            WARN,
+        );
+        ui.space(8.0);
+        if ui.button(if driver == Driver::Missing { "Install the driver" } else { "Try again" }, false) {
+            self.install_driver(ui.window);
+        }
+        if driver != Driver::Missing {
+            ui.space(8.0);
+            if ui.link("Or get it from Parsec's website") {
+                os::open_driver_page();
+            }
+        }
     }
 
     fn waiting(&mut self, ui: &mut Ui) {
@@ -56,23 +110,9 @@ impl HostApp {
         if ui.choice(&refs, &mut pick) {
             *self.host.source.lock().unwrap() = pick.checked_sub(1).map(|i| self.monitors[i].device.clone());
         }
-        if pick == 0 && !self.driver {
-            ui.space(10.0);
-            ui.text(
-                "A new second screen needs Parsec's free Virtual Display Driver, which isn't installed. \
-                 Sharing an existing monitor works without it.",
-                12.5,
-                false,
-                WARN,
-            );
-            ui.space(8.0);
-            if ui.button("Open the driver's download page", false) {
-                os::open_driver_page();
-            }
-            ui.space(6.0);
-            if ui.button("I've installed it, check again", false) {
-                self.refresh();
-            }
+        let driver = self.driver.lock().unwrap().clone();
+        if pick == 0 && driver != Driver::Ready {
+            self.ask_for_driver(ui, driver);
         }
     }
 
@@ -195,7 +235,9 @@ impl App for HostApp {
 
 fn fail(s: &str) {
     log!("fatal: {s}");
-    os::show_error(s);
+    if !flag("--quiet") {
+        os::show_error(s);
+    }
 }
 
 fn main() {
@@ -208,6 +250,7 @@ fn main() {
     if let Some(r) = os::run_as_helper() {
         if let Err(e) = r {
             fail(&e);
+            std::process::exit(1);
         }
         return;
     }
@@ -239,7 +282,14 @@ fn main() {
         host.finish();
         return;
     }
-    let mut app = HostApp { host: host.clone(), address: String::new(), monitors: vec![], driver: false, settings: false, last: (Instant::now(), 0, 0.0) };
+    let mut app = HostApp {
+        host: host.clone(),
+        address: String::new(),
+        monitors: vec![],
+        driver: Arc::new(Mutex::new(Driver::Missing)),
+        settings: false,
+        last: (Instant::now(), 0, 0.0),
+    };
     startup::refresh(NAME, &mut host.config.lock().unwrap());
     let o = Options { title: NAME, width: 420, height: 600, hidden: flag("--tray"), notice: None };
     if let Err(e) = ui::run(o, &mut app) {

@@ -1,4 +1,6 @@
-; Per-user installer, so it never asks for administrator rights.
+; Per-user installer. It asks for administrator rights only to add what is missing:
+; the driver for the extra screen (host), and Microsoft's media components, which
+; the N editions of Windows come without.
 ; Built by build-installers.ps1, which passes KIND (host/client), NAME and VERSION.
 Unicode true
 !include "MUI2.nsh"
@@ -69,7 +71,31 @@ Section
   WriteRegStr HKCU "${UNKEY}" "URLInfoAbout" "https://github.com/Awsaf2745/SwiftScreen"
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
-  WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" 900
+  WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" 1100
+  ${DisableX64FSRedirection}
+  ${IfNot} ${FileExists} "$WINDIR\System32\mfplat.dll"
+    DetailPrint "Getting Microsoft's Media Feature Pack, which this edition of Windows lacks. This takes a few minutes..."
+    ExecShellWait "runas" "$WINDIR\System32\Dism.exe" "/Online /Add-Capability /CapabilityName:Media.MediaFeaturePack~~~~0.0.1.0 /Quiet /NoRestart" SW_HIDE
+    SetRebootFlag true
+  ${EndIf}
+  !if "${KIND}" == "host"
+    ; Without the media components the app can't start yet. It offers the driver later.
+    ${If} ${FileExists} "$WINDIR\System32\mfplat.dll"
+      DetailPrint "Checking the driver for the extra screen. If it is missing, Windows asks for your permission to install it..."
+      ; Says by itself what went wrong.
+      ${If} ${Silent}
+        ExecWait '"$INSTDIR\${EXE}" --install-driver 0 --quiet' $0
+      ${Else}
+        ExecWait '"$INSTDIR\${EXE}" --install-driver $HWNDPARENT' $0
+      ${EndIf}
+      ${If} $0 = 0
+        DetailPrint "The driver is installed."
+      ${Else}
+        DetailPrint "The driver is not installed. You can try again in ${NAME}."
+      ${EndIf}
+    ${EndIf}
+  !endif
+  ${EnableX64FSRedirection}
 SectionEnd
 
 Section "Uninstall"
@@ -82,5 +108,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNKEY}"
   ; Settings and pairing secrets of this app only; the other one may remain.
   Delete "$APPDATA\SwiftScreen\${KIND}.ini"
+  Delete "$APPDATA\SwiftScreen\${KIND}.log"
+  Delete "$APPDATA\SwiftScreen\${KIND}.old.log"
   RMDir "$APPDATA\SwiftScreen"
 SectionEnd

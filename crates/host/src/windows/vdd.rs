@@ -241,7 +241,24 @@ unsafe fn restart_adapter() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::mismatch;
+    use super::*;
+
+    /// Adds a monitor for a moment, on a PC with the driver:
+    /// `cargo test -p swiftscreen-host adds_a_screen -- --ignored`
+    #[test]
+    #[ignore]
+    fn adds_a_screen() {
+        let count = || monitors().iter().filter(|m| m.attached).count();
+        let before = count();
+        let v = VirtualDisplay::create(1920, 1080, 60).unwrap();
+        let mode = current_mode(&v.device).unwrap();
+        assert_eq!((mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency), (1920, 1080, 60));
+        assert_eq!(count(), before + 1);
+        drop(v);
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(count(), before);
+    }
+
     #[test]
     fn prefers_exact_then_multiple_then_faster_then_slower() {
         let want = (1920, 1080, 120);

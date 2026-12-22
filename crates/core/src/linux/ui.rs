@@ -15,6 +15,11 @@ use x11rb::wrapper::ConnectionExt as _;
 
 pub type WindowId = Window;
 
+/// As a number, which any thread may hold.
+pub fn raw(w: WindowId) -> isize {
+    w as isize
+}
+
 /// Lets any thread ask the window to repaint (or close).
 #[derive(Clone, Copy, Default)]
 pub struct Waker;

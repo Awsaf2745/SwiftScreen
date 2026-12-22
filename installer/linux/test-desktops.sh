@@ -5,7 +5,8 @@
 set -u
 host=$1 client=$2 out=$3; shift 3
 mkdir -p "$out"; cd "$out" || exit 1
-unset WAYLAND_DISPLAY XDG_SESSION_TYPE
+unset WAYLAND_DISPLAY
+export XDG_SESSION_TYPE=x11
 pids=(); trap 'kill "${pids[@]}" 2>/dev/null' EXIT
 until_true() { for _ in $(seq "$2"); do eval "$1" && return 0; sleep 0.25; done; return 1; }
 start_x() { Xvfb ":$1" -screen 0 1280x720x24 -noreset -nolisten tcp >"x$1.log" 2>&1 & pids+=($!); until_true "[ -S /tmp/.X11-unix/X$1 ]" 40; }
@@ -17,7 +18,11 @@ DISPLAY=:80 display -window root picture.png
 DISPLAY=:80 import -window root host.png
 
 # How different two screens are, from 0 to 1, leaving out the lines of text.
-distance() { compare -metric RMSE <(convert "$1" -crop 1280x560+0+60 +repage png:-) <(convert "$2" -crop 1280x560+0+60 +repage png:-) null: 2>&1 | sed 's/.*(\(.*\)).*/\1/'; }
+distance() {
+    convert "$1" -crop 1280x560+0+60 +repage "a-$2"; convert "$2" -crop 1280x560+0+60 +repage "b-$2"
+    compare -metric RMSE "a-$2" "b-$2" null: 2>&1 | sed 's/.*(\(.*\)).*/\1/'
+    rm -f "a-$2" "b-$2"
+}
 looks_right() { DISPLAY=:$1 import -window root "$2"; d=$(distance host.png "$2"); echo "      $2 differs by $d"; awk "BEGIN{exit !($d < 0.06)}"; }
 
 try() {
@@ -32,19 +37,20 @@ try() {
     "$client" --config-dir "$out/c$n" --log "client-$name.log" & c=$!; pids+=("$c")
     until_true "xdotool search --name 'SwiftScreen Client' >/dev/null 2>&1" 40; sleep 1
     # The address, then the PIN it asks for.
-    xdotool key Tab; xdotool type "127.0.0.$n"; xdotool key Return; sleep 1.5
+    xdotool key Tab; xdotool type "127.0.0.$n"; xdotool key Return
+    until_true "grep -q NeedPin client-$name.log" 40; sleep 1
     import -window root "pin-$name.png"
-    xdotool key Tab; xdotool type 123456; xdotool key Return
+    xdotool type 123456; xdotool key Return
     until_true "grep -q 'shown [1-9]' client-$name.log" 40; sleep 6
     check "the picture is on the screen" "looks_right $n shown-$name.png"
     xdotool key F11; sleep 1.5; import -window root "window-$name.png"; xdotool key F11; sleep 1.5
     check "it still is after F11, twice" "looks_right $n again-$name.png"
     xdotool key ctrl+alt+q; until_true "grep -q 'session ended: Here' client-$name.log" 20; sleep 1
-    check "leaving goes back to the app's window" "xdotool search --name 'SwiftScreen Client' >/dev/null 2>&1"
+    check "leaving goes back to the app's window" "grep -q 'session ended: Here' client-$name.log && xdotool search --name 'SwiftScreen Client' >/dev/null 2>&1"
     "$client" --config-dir "$out/c$n" --quit
     # Started again, it connects by itself.
     "$client" --config-dir "$out/c$n" --log "client2-$name.log" & c=$!; pids+=("$c")
-    until_true "grep -q 'shown [1-9]' client2-$name.log" 60; sleep 6
+    until_true "grep -qs 'shown [1-9]' client2-$name.log" 60; sleep 6
     check "a paired client connects and shows it by itself" "looks_right $n auto-$name.png"
     "$client" --config-dir "$out/c$n" --quit
     if [ "$bad" != 0 ]; then for f in "wm-$name.log" "host-$name.log" "client-$name.log" "client2-$name.log"; do echo "--- $f"; tail -30 "$f"; done; fi

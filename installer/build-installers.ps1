@@ -23,7 +23,7 @@ try {
     New-Item -ItemType Directory -Force dist | Out-Null
     Sign "$root\target\release\swiftscreen-host.exe", "$root\target\release\swiftscreen-client.exe"
     $apps = @(
-        @{ kind = 'host'; name = 'SwiftScreen Host'; intro = 'Install this on the PC whose desktop you want to extend.$\r$\n$\r$\nThe other PC, the one that becomes the extra screen, needs SwiftScreen Client instead.' },
+        @{ kind = 'host'; name = 'SwiftScreen Host'; intro = 'Install this on the PC whose desktop you want to extend. The other one, which becomes the extra screen, needs SwiftScreen Client instead.$\r$\n$\r$\nIf it is missing, the free Virtual Display Driver by Parsec is downloaded and installed too. Windows asks for your permission for that.' },
         @{ kind = 'client'; name = 'SwiftScreen Client'; intro = 'Install this on the laptop or PC that will be the extra screen.$\r$\n$\r$\nThe PC whose desktop you want to extend needs SwiftScreen Host instead.' }
     )
     foreach ($a in $apps) {

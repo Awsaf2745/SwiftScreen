@@ -433,7 +433,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "swiftscreen-client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embed-resource",
  "swiftscreen-core",
@@ -444,14 +444,14 @@ dependencies = [
 
 [[package]]
 name = "swiftscreen-connector"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "swiftscreen-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "getrandom",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "swiftscreen-host"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embed-resource",
  "libc",
@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "swiftscreen-native"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
  "pkg-config",

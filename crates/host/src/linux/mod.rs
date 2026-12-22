@@ -28,6 +28,9 @@ pub fn monitors() -> Vec<Monitor> {
 pub fn installed() -> bool {
     true
 }
+pub fn install_driver(_: isize) -> Result<(), String> {
+    Ok(())
+}
 pub fn open_driver_page() {}
 pub fn add_mode(_: (u32, u32, u32)) {}
 
