@@ -102,7 +102,7 @@ jobs:
         run: |
           apt-get update -q >/dev/null
           apt-get install -qy --no-install-recommends ./dist/*.deb xvfb xdotool x11-utils imagemagick dbus dbus-x11 \
-            libgl1-mesa-dri libegl-mesa0 openbox muffin xfwm4 marco mate-settings-daemon-common mutter >/dev/null
+            libgl1-mesa-dri libegl-mesa0 openbox muffin cinnamon-desktop-data cinnamon-settings-daemon xfwm4 marco mate-settings-daemon-common mutter >/dev/null
       - name: Show a picture on common desktops
         run: bash installer/linux/test-desktops.sh /usr/bin/swiftscreen-host /usr/bin/swiftscreen-client "$PWD/results" openbox muffin xfwm4 marco mutter
       - name: Name the results

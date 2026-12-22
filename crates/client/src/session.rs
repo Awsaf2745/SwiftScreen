@@ -73,7 +73,10 @@ pub struct Report {
 pub struct Session {
     pub writer: LinkWriter,
     sealer: Sealer,
+    /// Not tied to the host's address: a PC with several networks may answer
+    /// from another one than we called. The packets prove who they are from.
     udp: UdpSocket,
+    addr: SocketAddr,
     id: u32,
     pub host_name: String,
     pub host_id: [u8; 16],
@@ -125,12 +128,12 @@ pub fn connect(addr: SocketAddr, pin: Option<&str>, want: (u32, u32, u32), confi
     log!("connected to {} at {addr}, asking for {}x{} at {} Hz", link.peer_name, want.0, want.1, want.2);
     let udp = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
     link::tune_udp(&udp);
-    udp.connect(addr)?;
     let signal = Signal::new().ok_or(LinkError::Protocol("This PC is out of resources."))?;
     let session = Arc::new(Session {
         writer: link.writer,
         sealer: Sealer::new(&link.keys.udp_to_host),
         udp,
+        addr,
         id: session,
         host_name: link.peer_name,
         host_id: link.peer_id,
@@ -173,7 +176,7 @@ impl Session {
     }
 
     pub fn send(&self, d: &Datagram) {
-        _ = self.udp.send(&self.sealer.datagram(self.id, &d.encode()));
+        _ = self.udp.send_to(&self.sealer.datagram(self.id, &d.encode()), self.addr);
     }
 
     /// Ends the session because the user wants to. The reason is settled before
@@ -214,8 +217,9 @@ impl Session {
         // `--drop <percent>` simulates a bad network when testing.
         let drop_percent: u64 = swiftscreen_core::util::arg("--drop").and_then(|d| d.parse().ok()).unwrap_or(0);
         let mut dice = 0x9E3779B97F4A7C15u64;
+        let mut from = self.addr;
         while self.alive.load(Relaxed) {
-            let Ok(n) = self.udp.recv(&mut buf) else { continue };
+            let Ok((n, source)) = self.udp.recv_from(&mut buf) else { continue };
             if drop_percent > 0 {
                 dice ^= dice << 13;
                 dice ^= dice >> 7;
@@ -226,6 +230,10 @@ impl Session {
             }
             let Some(plain) = opener.datagram(self.id, &mut buf[..n]) else { continue };
             let now = now_us();
+            if source != from {
+                log!("video comes from {source}, not {from}");
+                from = source;
+            }
             match Datagram::decode(plain) {
                 Some(Datagram::Fragment(f)) => {
                     self.counters.bytes.fetch_add(n as u64, Relaxed);
