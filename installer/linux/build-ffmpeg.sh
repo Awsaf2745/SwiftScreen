@@ -30,4 +30,5 @@ for want in CONFIG_H264_VAAPI_HWACCEL CONFIG_H264_NVDEC_HWACCEL CONFIG_H264_NVEN
     grep -q "#define $want 1" config_components.h || { echo "$want is missing from the build"; exit 1; }
 done
 cp COPYING.LGPLv2.1 "$prefix/"
+cp ../ffmpeg.tar.xz "$prefix/ffmpeg-$version.tar.xz" # offered along with the packages
 touch "$prefix/.done-$version"

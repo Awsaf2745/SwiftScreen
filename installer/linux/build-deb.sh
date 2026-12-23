@@ -48,17 +48,8 @@ Categories=Network;RemoteAccess;
 Keywords=screen;monitor;display;second;
 StartupWMClass=$id
 EOF
-    cat > "$d/usr/share/doc/$id/copyright" <<EOF
-SwiftScreen is distributed under the MIT license.
-
-This package contains unmodified builds of
-FFmpeg (libavcodec, libavutil), https://ffmpeg.org, LGPL 2.1 or later; the text
-is in /usr/share/common-licenses/LGPL-2.1. Source: the release named in
-installer/linux/build-ffmpeg.sh of SwiftScreen, together with its build options.
-You may replace the libraries in /usr/lib/$id with your own builds.
-OpenH264, https://github.com/cisco/openh264, BSD 2-clause,
-Copyright (c) 2013 Cisco Systems. All rights reserved.
-EOF
+    { cat "$root/LICENSE"; echo; cat "$root/THIRD-PARTY.txt"; } > "$d/usr/share/doc/$id/copyright"
+    chmod 644 "$d/usr/share/doc/$id/copyright"
     # Works out which packages the programs need from what they link to.
     mkdir -p "$d/debian"
     printf 'Source: swiftscreen\n\nPackage: %s\nArchitecture: %s\n' "$id" "$arch" > "$d/debian/control"

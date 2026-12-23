@@ -10,6 +10,25 @@ in any combination.
 Each has its own small installer that brings along everything it needs. Use the same version
 on both sides.
 
+## Download
+
+Get the installers from the [latest release](https://github.com/Awsaf2745/SwiftScreen/releases/latest):
+
+| | PC whose desktop you extend | PC that becomes the screen |
+|---|---|---|
+| **Windows** 10, 11 | `SwiftScreen-Host-Setup-….exe` | `SwiftScreen-Client-Setup-….exe` |
+| **macOS** 12.3 and newer | `SwiftScreen-Host-….pkg` | `SwiftScreen-Client-….pkg` |
+| **Ubuntu, Mint, Debian** | `swiftscreen-host_…_amd64.deb` | `swiftscreen-client_…_amd64.deb` |
+
+The installers aren't signed with a paid certificate, so browsers, Windows and macOS warn about
+them. GitHub builds them from the code you see here, and `SHA256SUMS.txt` in each release lets
+you check your download. If Windows says it protected your PC, choose *More info*, *Run anyway*;
+for a Mac see below.
+
+SwiftScreen is young. The Linux and Mac versions have been tested on virtual machines, but hardly
+on real ones, so [reports](https://github.com/Awsaf2745/SwiftScreen/issues) are welcome, best with
+the log (see [If something doesn't work](#if-something-doesnt-work)).
+
 ## Set up on Windows
 
 1. **PC whose desktop you extend:** run `SwiftScreen-Host-Setup`. If the driver for the extra
@@ -214,3 +233,9 @@ refresh for 20 seconds, at desktop x position 1960 (the second screen). Both app
 `--source main`, `--port` and `--bind`.
 On Linux, `--encoder nvenc|vaapi|cpu` and the client's `--cpu` get around a faulty graphics driver.
 On a Mac, the host takes `--encoder steady|usual|cpu`.
+
+## License
+
+[MIT](LICENSE). The apps contain open-source software by others, listed with its licenses in
+[THIRD-PARTY.txt](THIRD-PARTY.txt); `installer/licenses.sh` updates that list. Parsec's display
+driver isn't part of SwiftScreen. The installer gets it from Parsec, under Parsec's own terms.

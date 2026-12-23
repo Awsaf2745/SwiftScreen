@@ -3,7 +3,7 @@
 name: Linux
 on:
   push:
-    branches: [linux]
+    branches: [main]
     paths-ignore:
       - "**/*.md"
       - "crates/**/mac/**"
@@ -86,6 +86,11 @@ jobs:
         with:
           name: linux-installers
           path: dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-source
+          retention-days: 5
+          path: /opt/swiftscreen-ffmpeg/ffmpeg-*.tar.xz
       - uses: actions/upload-artifact@v4
         with:
           name: test-tools

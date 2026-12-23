@@ -59,6 +59,7 @@ Section
   IfFileExists "$INSTDIR\${EXE}" 0 +2
     ExecWait '"$INSTDIR\${EXE}" --quit'
   File "${ROOT}\target\release\${EXE}"
+  File "/oname=Licenses.txt" "${ROOT}\THIRD-PARTY.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${NAME}"
@@ -101,6 +102,7 @@ SectionEnd
 Section "Uninstall"
   ExecWait '"$INSTDIR\${EXE}" --quit'
   Delete "$INSTDIR\${EXE}"
+  Delete "$INSTDIR\Licenses.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${NAME}.lnk"
